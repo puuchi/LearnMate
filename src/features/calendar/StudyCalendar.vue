@@ -10,11 +10,11 @@ import luxon3Plugin from '@fullcalendar/luxon3'
 import zhCn from '@fullcalendar/core/locales/zh-cn'
 import { DateTime } from 'luxon'
 import { errorMessage, isUncertain, rpc } from '../../lib/supabase'
-import type { Member } from '../../lib/types'
+import type { Member, RpcArgs, Schedule } from '../../lib/types'
 import {
   FILTER_LABELS, FILTER_OPTIONS, TIME_ZONE, blankForm, canEdit, defaultView, dragForm,
   partnerOf, queryWindow, readFilter, toEvents, toForm, toPayload, validateForm, visibleSchedules, writeFilter,
-  type Filter, type Schedule, type ScheduleForm,
+  type Filter, type ScheduleForm,
 } from './schedule'
 
 const props = defineProps<{ spaceId: string; role: Member; members: Member[] }>()
@@ -35,8 +35,8 @@ const error = ref('')
 const notice = ref('')
 const form = ref<ScheduleForm | null>(null)
 const deleting = ref(false)
-const pendingSave = ref<{ payload: Record<string, unknown>; form: ScheduleForm; revert?: () => void } | null>(null)
-const pendingDelete = ref<{ payload: Record<string, unknown>; id: string } | null>(null)
+const pendingSave = ref<{ payload: RpcArgs<'space_save_schedule'>; form: ScheduleForm; revert?: () => void } | null>(null)
+const pendingDelete = ref<{ payload: RpcArgs<'space_delete_schedule'>; id: string } | null>(null)
 let readSeq = 0
 
 const partner = computed(() => partnerOf(props.members, props.role.id))
@@ -61,7 +61,7 @@ async function load() {
   const seq = ++readSeq
   const target = window_.value
   try {
-    const data = await rpc<Schedule[]>('space_schedules', {
+    const data = await rpc('space_schedules', {
       p_space: props.spaceId,
       p_start: target.start,
       p_end: target.end,
@@ -130,12 +130,12 @@ function openEdit(id: string) {
   }
 }
 
-async function sendSave(payload: Record<string, unknown>, snapshot: ScheduleForm, revert?: () => void) {
+async function sendSave(payload: RpcArgs<'space_save_schedule'>, snapshot: ScheduleForm, revert?: () => void) {
   const token = contextToken
   busy.value = true
   error.value = ''
   try {
-    const saved = await rpc<Schedule>('space_save_schedule', payload)
+    const saved = await rpc('space_save_schedule', payload)
     if (!alive || token !== contextToken) return
     pendingSave.value = null
     notice.value = '日程已保存。'
@@ -172,7 +172,7 @@ async function submitForm() {
     return
   }
   const requestId = crypto.randomUUID()
-  const payload = toPayload(props.spaceId, props.role.id, form.value, requestId) as unknown as Record<string, unknown>
+  const payload = toPayload(props.spaceId, props.role.id, form.value, requestId)
   await sendSave(payload, { ...form.value })
 }
 
@@ -182,7 +182,7 @@ async function retrySave() {
   await sendSave(pending.payload, pending.form, pending.revert)
 }
 
-async function sendDelete(payload: Record<string, unknown>, id: string) {
+async function sendDelete(payload: RpcArgs<'space_delete_schedule'>, id: string) {
   const token = contextToken
   busy.value = true
   deleting.value = true
@@ -221,7 +221,7 @@ async function removeForm() {
     form.value = null
     return
   }
-  const payload: Record<string, unknown> = {
+  const payload: RpcArgs<'space_delete_schedule'> = {
     p_space: props.spaceId,
     p_role: props.role.id,
     p_id: schedule.id,
@@ -251,7 +251,7 @@ function commitDrag(arg: { event: { id: string, start: Date | null, end: Date | 
   if (!start || !end || !start.isValid || !end.isValid) { arg.revert(); return }
   if (end.toMillis() <= start.toMillis()) { arg.revert(); error.value = '结束时间必须晚于开始时间。'; return }
   const next = dragForm(schedule, start.toISO() ?? '', end.toISO() ?? '')
-  const payload = toPayload(props.spaceId, props.role.id, next, crypto.randomUUID()) as unknown as Record<string, unknown>
+  const payload = toPayload(props.spaceId, props.role.id, next, crypto.randomUUID())
   void sendSave(payload, next, arg.revert)
 }
 

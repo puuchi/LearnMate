@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { decodeRpcResult, rpcContracts, type RpcArgs, type RpcName, type RpcResult } from './types'
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim()
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -7,11 +8,12 @@ export const supabase = url && key ? createClient(url, key, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
 }) : null
 
-export async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
+export async function rpc<K extends RpcName>(name: K, args: RpcArgs<K>): Promise<RpcResult<K>> {
   if (!supabase) throw new Error('请先配置 Supabase 公开连接信息。')
-  const { data, error } = await supabase.rpc(name, args)
+  const payload = rpcContracts[name].args.parse(args, `${name}.args`)
+  const { data, error } = await supabase.rpc(name, payload)
   if (error) throw error
-  return data as T
+  return decodeRpcResult(name, data)
 }
 
 export function errorMessage(error: unknown): string {

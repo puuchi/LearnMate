@@ -1,28 +1,98 @@
-export type Rating = 'mastered' | 'unmastered'
-export interface Member { id: string; space_id: string; nickname: string; color: string }
-export interface Space { id: string; title: string; members: Member[] }
-export interface Question {
-  id: string; space_id: string; title: string; answer_markdown: string
-  source: string | null; version: number; uploaded_by: string[]
+// 客户端 RPC 的唯一可执行数据契约。SQL 仍是权限、日期和排期的权威。
+// schema 同时推导类型并解码未知 JSON，调用者不能自行指定返回类型。
+export interface Schema<T> { parse(value: unknown, path: string): T }
+export type Infer<S> = S extends Schema<infer T> ? T : never
+type Shape = Record<string, Schema<unknown>>
+type ObjectValue<S extends Shape> = {
+  [K in keyof S as undefined extends Infer<S[K]> ? never : K]: Infer<S[K]>
+} & { [K in keyof S as undefined extends Infer<S[K]> ? K : never]?: Infer<S[K]> }
+
+export class ContractError extends Error {
+  constructor(path: string) { super(`RPC_CONTRACT: 接口数据不符合契约（${path}），请检查客户端与数据库版本。`); this.name = 'ContractError' }
 }
-export interface TodayItem {
-  question_id: string; title: string; answer_markdown: string; source: string | null
-  question_version: number; version: number; first_learned_on: string | null
-  due_date: string | null; stage: number; reinforcement: boolean
-  practice_again_on: string | null; learned: boolean; pending: boolean; can_start: boolean
-  completed_today: boolean; reason: 'new' | 'due' | 'overdue' | 'again' | 'unlearned' | 'completed'
-  uploaded_by: string[]; latest_record_id: string | null
+function scalar<T>(check: (value: unknown) => value is T): Schema<T> {
+  return { parse(value, path) { if (!check(value)) throw new ContractError(path); return value } }
 }
-export interface Today {
-  business_date: string; role_id: string; source_id: string; items: TodayItem[]
-  last_review: { record_id: string; question_id: string; version: number } | null
+const text = scalar((v): v is string => typeof v === 'string')
+const integer = scalar((v): v is number => typeof v === 'number' && Number.isSafeInteger(v))
+const boolean = scalar((v): v is boolean => typeof v === 'boolean')
+function nullable<T>(schema: Schema<T>): Schema<T | null> {
+  return { parse: (v, p) => v === null ? null : schema.parse(v, p) }
 }
-export interface ReviewInput {
-  p_space: string; p_role: string; p_question: string; p_rating: Rating
-  p_seen_date: string; p_expected_version: number; p_question_version: number; p_request_id: string
+function optional<T>(schema: Schema<T>): Schema<T | undefined> {
+  return { parse: (v, p) => v === undefined ? undefined : schema.parse(v, p) }
 }
-export interface ReviewReceipt { record_id: string; due_date: string; version: number }
-export interface Schedule {
-  id: string; title: string; starts_at: string; ends_at: string
-  participant_ids: string[]; created_by: string; version: number
+function array<T>(schema: Schema<T>): Schema<T[]> {
+  return { parse(v, p) { if (!Array.isArray(v)) throw new ContractError(p); return v.map((item, i) => schema.parse(item, `${p}[${i}]`)) } }
+}
+function object<S extends Shape>(shape: S): Schema<ObjectValue<S>> {
+  return { parse(v, p) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ContractError(p)
+    const input = v as Record<string, unknown>
+    const output: Record<string, unknown> = {}
+    for (const key of Object.keys(shape)) output[key] = shape[key]!.parse(input[key], `${p}.${key}`)
+    return output as ObjectValue<S>
+  } }
+}
+function oneOf<const T extends readonly string[]>(values: T): Schema<T[number]> {
+  return scalar((v): v is T[number] => typeof v === 'string' && values.includes(v))
+}
+const member = object({ id: text, space_id: text, nickname: text, color: text })
+const space = object({ id: text, title: text, members: array(member) })
+const question = object({ id: text, space_id: text, title: text, answer_markdown: text,
+  source: nullable(text), version: integer, uploaded_by: array(text) })
+const todayItem = object({ question_id: text, title: text, answer_markdown: text, source: nullable(text),
+  question_version: integer, version: integer, first_learned_on: nullable(text), due_date: nullable(text),
+  stage: integer, reinforcement: boolean, practice_again_on: nullable(text), learned: boolean,
+  pending: boolean, can_start: boolean, completed_today: boolean,
+  reason: oneOf(['new', 'due', 'overdue', 'again', 'unlearned', 'completed']),
+  uploaded_by: array(text), latest_record_id: nullable(text) })
+const today = object({ business_date: text, role_id: text, source_id: text, items: array(todayItem),
+  last_review: nullable(object({ record_id: text, question_id: text, version: integer })) })
+const schedule = object({ id: text, title: text, starts_at: text, ends_at: text,
+  participant_ids: array(text), created_by: text, version: integer })
+const rating = oneOf(['mastered', 'unmastered'])
+const reviewReceipt = object({ record_id: text, due_date: text, version: integer })
+const importItem = object({ id: text, title: text, answer_markdown: text, source: nullable(text),
+  action: oneOf(['create', 'reuse', 'update']), expected_version: nullable(integer), allow_duplicate: optional(boolean) })
+const roleArgs = { p_space: text, p_role: text }
+const writeArgs = { ...roleArgs, p_request_id: text }
+const versionArgs = { ...writeArgs, p_expected_version: integer }
+
+export const rpcContracts = {
+  space_open: { args: object({ p_key: text }), result: space },
+  space_context: { args: object({ p_space: text }), result: space },
+  space_today: { args: object({ ...roleArgs, p_source: text }), result: today },
+  space_submit: { args: object({ ...versionArgs, p_question: text, p_rating: rating, p_seen_date: text, p_question_version: integer }), result: reviewReceipt },
+  space_again: { args: object({ ...versionArgs, p_question: text, p_waiting: boolean, p_seen_date: text }), result: object({ version: integer }) },
+  space_undo: { args: object({ ...versionArgs, p_record_id: text }), result: object({ due_date: text, version: integer }) },
+  space_library: { args: object({ p_space: text, p_source: nullable(text) }), result: array(question) },
+  space_save_question: { args: object({ p_space: text, p_uploader: text, p_id: text, p_title: text,
+    p_answer: text, p_source: nullable(text), p_expected_version: nullable(integer), p_request_id: text }), result: question },
+  space_mark_learned: { args: object({ ...writeArgs, p_question_ids: array(text) }), result: object({ count: integer }) },
+  space_confirm_import: { args: object({ p_space: text, p_uploader: text, p_batch_id: text,
+    p_items: array(importItem), p_learners: array(text) }), result: object({ count: integer, learned_count: integer }) },
+  space_schedules: { args: object({ p_space: text, p_start: text, p_end: text }), result: array(schedule) },
+  space_save_schedule: { args: object({ ...writeArgs, p_id: text, p_title: text, p_start: text, p_end: text,
+    p_participants: array(text), p_expected_version: nullable(integer) }), result: schedule },
+  space_delete_schedule: { args: object({ ...versionArgs, p_id: text }), result: object({ deleted: scalar((v): v is true => v === true) }) },
+} as const
+
+export type RpcName = keyof typeof rpcContracts
+export type RpcArgs<K extends RpcName> = Infer<(typeof rpcContracts)[K]['args']>
+export type RpcResult<K extends RpcName> = Infer<(typeof rpcContracts)[K]['result']>
+export type Member = Infer<typeof member>
+export type Space = Infer<typeof space>
+export type Question = Infer<typeof question>
+export type TodayItem = Infer<typeof todayItem>
+export type Today = Infer<typeof today>
+export type Schedule = Infer<typeof schedule>
+export type Rating = Infer<typeof rating>
+export type ReviewInput = RpcArgs<'space_submit'>
+export type ReviewReceipt = Infer<typeof reviewReceipt>
+export type ImportItem = Infer<typeof importItem>
+
+export function decodeRpcResult<K extends RpcName>(name: K, value: unknown): RpcResult<K> {
+  // TypeScript 在索引泛型时丢失键与 schema 的关联；唯一断言收口在已校验边界。
+  return rpcContracts[name].result.parse(value, name) as RpcResult<K>
 }

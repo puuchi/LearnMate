@@ -27,9 +27,10 @@ vi.mock('@fullcalendar/luxon3', () => ({ default: {} }))
 vi.mock('@fullcalendar/core/locales/zh-cn', () => ({ default: { code: 'zh-cn' } }))
 
 import StudyCalendar from '../src/features/calendar/StudyCalendar.vue'
+import type { Schedule } from '../src/lib/types'
 import {
   canEdit, defaultView, filterStorageKey, participantLabel, queryWindow, readFilter,
-  toPayload, validateForm, visibleSchedules, writeFilter, type Schedule,
+  toPayload, validateForm, visibleSchedules, writeFilter,
 } from '../src/features/calendar/schedule'
 
 const members = [

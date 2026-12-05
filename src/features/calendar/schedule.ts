@@ -1,18 +1,10 @@
 // 日程子模块的纯逻辑：视图默认值、角色筛选、时间窗、表单校验、RPC 负载。
 // 只描述界面行为，权限与版本由服务端 RPC 校验。
 import { DateTime } from 'luxon'
+import type { RpcArgs, Schedule } from '../../lib/types'
 
 export const TIME_ZONE = 'Asia/Shanghai'
 
-export interface Schedule {
-  id: string
-  title: string
-  starts_at: string
-  ends_at: string
-  participant_ids: string[]
-  created_by: string
-  version: number
-}
 
 export interface RoleLike {
   id: string
@@ -31,17 +23,7 @@ export interface ScheduleForm {
   version: number | null
 }
 
-export interface SchedulePayload {
-  p_space: string
-  p_role: string
-  p_id: string
-  p_title: string
-  p_start: string
-  p_end: string
-  p_participants: string[]
-  p_expected_version: number | null
-  p_request_id: string
-}
+export type SchedulePayload = RpcArgs<'space_save_schedule'>
 
 export const FILTER_LABELS: Record<Filter, string> = { mine: '我', partner: '搭档', both: '两人' }
 export const FILTER_OPTIONS: Filter[] = ['mine', 'partner', 'both']

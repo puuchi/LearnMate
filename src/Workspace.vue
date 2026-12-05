@@ -6,7 +6,7 @@ import StudyCalendar from './features/calendar/StudyCalendar.vue'
 import { makeQueue, orderedItems, reconcileQueue, shanghaiDate } from './features/review/queue'
 import { errorMessage, isUncertain, rpc } from './lib/supabase'
 import { renderMarkdown } from './lib/markdown'
-import type { Member, Rating, ReviewInput, ReviewReceipt, Space, Today, TodayItem } from './lib/types'
+import type { Member, Rating, ReviewInput, RpcArgs, Space, Today, TodayItem } from './lib/types'
 
 const props = defineProps<{ space: Space; role: Member }>()
 const emit = defineEmits<{ switchRole: [id: string]; busy: [value: boolean] }>()
@@ -23,7 +23,11 @@ const notice = ref('')
 const queue = ref<string[]>([])
 const skipped = ref<string[]>([])
 const inRound = ref(false)
-type Operation = { name: string; args: Record<string, unknown>; kind: 'review' | 'again' | 'undo'; question?: string }
+type Operation = { question: string } & (
+  { name: 'space_submit'; args: ReviewInput; kind: 'review' }
+  | { name: 'space_again'; args: RpcArgs<'space_again'>; kind: 'again' }
+  | { name: 'space_undo'; args: RpcArgs<'space_undo'>; kind: 'undo' }
+)
 const operation = ref<Operation | null>(null)
 let alive = true
 let readRevision = 0
@@ -47,7 +51,7 @@ async function loadToday() {
   const previous = current.value?.question_id
   loading.value = true
   try {
-    const result = await rpc<Today>('space_today', { p_space: props.space.id, p_role: props.role.id, p_source: sourceId })
+    const result = await rpc('space_today', { p_space: props.space.id, p_role: props.role.id, p_source: sourceId })
     if (!alive || revision !== readRevision || source.value !== sourceId || operation.value) return false
     const dateChanged = today.value && today.value.business_date !== result.business_date
     today.value = result
@@ -112,12 +116,15 @@ async function execute() {
   busy.value = true
   error.value = ''
   try {
-    const receipt = await rpc<ReviewReceipt>(op.name, op.args)
+    let dueDate = ''
+    if (op.kind === 'review') dueDate = (await rpc(op.name, op.args)).due_date
+    else if (op.kind === 'again') await rpc(op.name, op.args)
+    else await rpc(op.name, op.args)
     if (!alive) return
     operation.value = null
     if (op.kind === 'review') {
       queue.value = queue.value.filter(id => id !== op.question)
-      notice.value = `已保存，下次复习：${receipt.due_date}。`
+      notice.value = `已保存，下次复习：${dueDate}。`
     } else notice.value = op.kind === 'undo' ? '已撤销上次评价。' : op.args.p_waiting ? '已加入稍后再练。' : '已取消稍后再练。'
     await loadToday()
   } catch (cause) {

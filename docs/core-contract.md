@@ -12,15 +12,11 @@
 - 同一题单和题卡。「稍后再练」当天有效，标记不改排期；完成后可再标记；再次评价仍从当日起点重算，失败优先且每天最多升降一档。
 - 所有写入校验空间访问、角色/题目同空间、版本、服务端上海日期，请求 ID 和完整内容一致性。事务锁定角色+题目。无模拟保存。
 
-## Types（src/lib/types.ts）
+## 可执行契约（src/lib/types.ts）
 
-`Member { id,space_id,nickname,color }`
+`rpcContracts` 是客户端函数名、参数、返回 JSON 结构的唯一可执行来源；Member、Question、TodayItem、Today、Schedule 等 TypeScript 类型均从 schema 推导，不在页面重复定义。`rpc(name,args)` 按函数名推导结果，并在传输边界校验 JSON；页面不得通过 `rpc<T>` 自行断言结果。额外数据库列不传播到业务对象。
 
-`Question { id,space_id,title,answer_markdown,source:string|null,version,uploaded_by:string[] }`
-
-`TodayItem { question_id,title,answer_markdown,source,question_version,version,first_learned_on:string|null,due_date:string|null,stage,reinforcement,practice_again_on:string|null,learned,pending,can_start,completed_today,reason,uploaded_by:string[],latest_record_id:string|null }`。
-
-`Today { business_date,role_id,source_id,items:TodayItem[],last_review:{record_id,question_id,version}|null }`。
+本文只解释接口语义；字段和类型以可执行契约为准。`npm run test:contract` 在临时 PostgreSQL 中应用真实迁移，逐一调用全部客户端 RPC，验证参数与返回契约。编译负例与依赖门禁同时防止回到任意字符串/任意返回类型的调用方式。
 
 ## 公共 RPC
 

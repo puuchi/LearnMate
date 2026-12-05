@@ -35,7 +35,7 @@ async function connect() {
       const result = await supabase.auth.signInAnonymously()
       if (result.error) throw result.error
     }
-    const result = key ? await rpc<Space>('space_open', { p_key: key }) : await rpc<Space>('space_context', { p_space: savedSpace })
+    const result = key ? await rpc('space_open', { p_key: key }) : await rpc('space_context', { p_space: savedSpace })
     if (!alive || current !== revision) return
     if (result.members.length !== 2) throw new Error('空间须配置两个角色。')
     space.value = result

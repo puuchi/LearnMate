@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { errorMessage, isUncertain, rpc } from '../../lib/supabase'
-import type { Member, Question } from '../../lib/types'
+import type { ImportItem, Member, Question, RpcArgs } from '../../lib/types'
 import { renderMarkdown } from '../../lib/markdown'
 import { mergeParsed, normalizeTitle, parsePaste, splitParsed, type ParsedQuestion } from './parser'
 
@@ -58,7 +58,7 @@ async function load() {
   const seq = ++readSeq
   loading.value = true
   try {
-    const data = await rpc<Question[]>('space_library', { p_space: props.spaceId, p_source: null })
+    const data = await rpc('space_library', { p_space: props.spaceId, p_source: null })
     // 较早的读取即使晚到也不能覆盖较新的题库。
     if (!alive || token !== contextToken || seq !== readSeq) return
     library.value = Array.isArray(data) ? data : []
@@ -104,7 +104,7 @@ interface EditorState {
 }
 
 const editor = ref<EditorState | null>(null)
-const pendingSave = ref<{ payload: Record<string, unknown>; label: string } | null>(null)
+const pendingSave = ref<{ payload: RpcArgs<'space_save_question'>; label: string } | null>(null)
 
 function signatureOf(state: { title: string; answer: string; source: string }): string {
   return JSON.stringify([state.title, state.answer, state.source])
@@ -129,12 +129,12 @@ function openEditor(question?: Question) {
   notice.value = ''
 }
 
-async function sendSave(payload: Record<string, unknown>, label: string) {
+async function sendSave(payload: RpcArgs<'space_save_question'>, label: string) {
   const token = contextToken
   busy.value = true
   error.value = ''
   try {
-    const saved = await rpc<Question>('space_save_question', payload)
+    const saved = await rpc('space_save_question', payload)
     if (!alive || token !== contextToken) return
     pendingSave.value = null
     if (editor.value && editor.value.id === saved?.id) {
@@ -176,7 +176,7 @@ async function saveEditor() {
     state.signature = signature
     state.requestId = crypto.randomUUID()
   }
-  const payload: Record<string, unknown> = {
+  const payload: RpcArgs<'space_save_question'> = {
     p_space: props.spaceId,
     p_uploader: props.role.id,
     p_id: state.id,
@@ -202,15 +202,13 @@ async function sendMark(roles: string[], questionIds: string[], requestIds: stri
   busy.value = true
   error.value = ''
   try {
-    let count = 0
     for (let index = 0; index < roles.length; index += 1) {
-      const result = await rpc<{ count?: number }>('space_mark_learned', {
+      await rpc('space_mark_learned', {
         p_space: props.spaceId,
         p_role: roles[index],
         p_question_ids: questionIds,
         p_request_id: requestIds[index],
       })
-      count += Number(result?.count ?? questionIds.length)
     }
     if (!alive || token !== contextToken) return
     uncertainMark.value = null
@@ -276,7 +274,7 @@ const preview = ref<PreviewItem[]>([])
 const batchId = ref('')
 const previewWarnings = ref<string[]>([])
 const learners = ref<'store' | 'self' | 'both'>('self')
-const pendingImport = ref<Record<string, unknown> | null>(null)
+const pendingImport = ref<RpcArgs<'space_confirm_import'> | null>(null)
 const importing = ref(false)
 
 function existingFor(title: string) {
@@ -416,9 +414,9 @@ function splitItem(index: number) {
   notice.value = '已拆分为两道题，确认前仍可继续修改。'
 }
 
-function importItems() {
+function importItems(): ImportItem[] {
   return preview.value.filter(item => item.include).map(item => {
-    const base: Record<string, unknown> = {
+    const base: ImportItem = {
       id: item.choice === 'create' ? item.newId : item.existing?.id ?? item.newId,
       title: item.title.trim(),
       answer_markdown: item.answer,
@@ -431,13 +429,13 @@ function importItems() {
   })
 }
 
-async function sendImport(payload: Record<string, unknown>) {
+async function sendImport(payload: RpcArgs<'space_confirm_import'>) {
   const token = contextToken
   busy.value = true
   importing.value = true
   error.value = ''
   try {
-    const result = await rpc<{ count?: number; learned_count?: number }>('space_confirm_import', payload)
+    const result = await rpc('space_confirm_import', payload)
     if (!alive || token !== contextToken) return
     pendingImport.value = null
     preview.value = []
@@ -480,7 +478,7 @@ async function confirmImport() {
     error.value = '有同名题还没决定：请选择复用、更新答案，或明确勾选保存为异题。'
     return
   }
-  const payload: Record<string, unknown> = {
+  const payload: RpcArgs<'space_confirm_import'> = {
     p_space: props.spaceId,
     p_uploader: props.role.id,
     p_batch_id: batchId.value || crypto.randomUUID(),

@@ -1,0 +1,80 @@
+name: verify
+
+# 只做验证：npm ci + 架构门禁 + 单测/类型构建 + PostgreSQL 与备份演练 + 浏览器 smoke。
+# 不部署、不引用任何 secrets；数据库/备份演练使用临时 Docker 容器，浏览器 smoke 显式不配置云端凭据。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: 架构门禁 / 单测 / 构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: 安装依赖
+        run: npm ci
+      # package.json 需提供 "check:architecture": "node scripts/check-architecture.mjs"（无新依赖）。
+      - name: 架构边界（AST 依赖图）
+        run: npm run check:architecture
+      - name: 单元测试
+        run: npm test
+      - name: 类型检查与生产构建
+        run: npm run build
+
+  database:
+    name: PostgreSQL 与备份演练（Docker）
+    # 需要 Docker；GitHub 托管 ubuntu 运行器自带 Docker。若改用自托管 Docker runner，只需替换 runs-on 标签。
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: 确认 Docker 可用
+        run: docker version --format '{{.Server.Version}}'
+      - name: 安装依赖
+        run: npm ci
+      - name: 数据库迁移与 RPC 合约（临时 postgres 容器）
+        run: npm run test:db
+      - name: 客户端与真实 RPC 返回契约
+        run: npm run test:contract
+      - name: 加密备份与隔离恢复演练（临时 postgres 容器）
+        run: npm run test:backup
+
+  browser:
+    name: 浏览器 smoke（无云端凭据）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: 安装依赖
+        run: npm ci
+      - name: 安装 Chromium
+        run: npx playwright install --with-deps chromium
+      - name: 浏览器 smoke
+        run: npm run test:e2e
+        env:
+          # 留空即走未配置后端的分支：不连接真实云端、不需要任何凭据。
+          E2E_BACKEND_URL: ''
+          SUPABASE_ANON_KEY: ''
