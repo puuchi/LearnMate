@@ -67,6 +67,19 @@ it('跳过不写评价，轮末可重做或退出', async () => {
   await button(w, '回到题单').trigger('click')
   expect(w.find('.review-card').exists()).toBe(false)
 })
+it('切到其他模块卸载题卡快捷键，返回后保留本轮且答案折起', async () => {
+  const w = workspace(); await flushPromises()
+  await button(w, '开始复习').trigger('click'); await flushPromises()
+  await button(w, '看答案').trigger('click')
+  await w.find('nav').findAll('button').find(b => b.text() === '题库')!.trigger('click'); await flushPromises()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '2' }))
+  expect(api.rpc.mock.calls.some(c => c[0] === 'space_submit')).toBe(false)
+  expect(w.find('.review-card').exists()).toBe(false)
+  await w.find('nav').findAll('button').find(b => b.text() === '今日复习')!.trigger('click'); await flushPromises()
+  expect(w.find('.review-card').exists()).toBe(true)
+  expect(w.find('.answer').exists()).toBe(false)
+})
+
 it('旧角色写入迟到不污染新角色页面', async () => {
   let finish: ((value: unknown) => void) | undefined
   const w = workspace(); await flushPromises()

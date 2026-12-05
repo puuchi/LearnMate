@@ -1,15 +1,61 @@
 ﻿<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { errorMessage, isUncertain, rpc } from '../../lib/supabase'
-import type { ImportItem, Member, Question, RpcArgs } from '../../lib/types'
+import { errorMessage, rpc } from '../../lib/supabase'
+import { useWriteRequest } from '../../lib/useWriteRequest'
+import type { ImportItem, Member, Question, RpcArgs, RpcResult } from '../../lib/types'
 import { renderMarkdown } from '../../lib/markdown'
 import { mergeParsed, normalizeTitle, parsePaste, splitParsed, type ParsedQuestion } from './parser'
 
 const props = defineProps<{ spaceId: string; role: Member; members: Member[] }>()
 const emit = defineEmits<{ changed: []; busy: [value: boolean] }>()
 
-const busy = ref(false)
-// 同步通知父页面：未确认的写入期间禁止切换角色。
+type LibraryWrite =
+  | { kind: 'save'; payload: RpcArgs<'space_save_question'>; label: string }
+  | { kind: 'mark'; spaceId: string; roles: string[]; questionIds: string[]; requestIds: string[] }
+  | { kind: 'import'; payload: RpcArgs<'space_confirm_import'> }
+type LibraryResult =
+  | { kind: 'save'; saved: Question; label: string }
+  | { kind: 'mark'; questionIds: string[] }
+  | { kind: 'import'; result: RpcResult<'space_confirm_import'> }
+const write = useWriteRequest<LibraryWrite, LibraryResult>({
+  async execute(command) {
+    if (command.kind === 'save') return { kind: 'save', saved: await rpc('space_save_question', command.payload), label: command.label }
+    if (command.kind === 'import') return { kind: 'import', result: await rpc('space_confirm_import', command.payload) }
+    for (let index = 0; index < command.roles.length; index++) {
+      await rpc('space_mark_learned', { p_space: command.spaceId, p_role: command.roles[index],
+        p_question_ids: command.questionIds, p_request_id: command.requestIds[index] })
+    }
+    return { kind: 'mark', questionIds: command.questionIds }
+  },
+  onAttempt() { error.value = '' },
+  async onSuccess(_command, result) {
+    if (result.kind === 'save') {
+      if (editor.value?.id === result.saved.id) editor.value = null
+      notice.value = `已保存「${result.label}」。保存不会创建学习进度，需要时再标记今天学了。`
+    } else if (result.kind === 'mark') {
+      selected.value = []
+      notice.value = `已标记 ${result.questionIds.length} 题。重复标记不会重置原有阶段。`
+    } else {
+      preview.value = []; previewWarnings.value = []; originalPaste.value = ''
+      pasteHtml.value = ''; pasteText.value = ''; importOpen.value = false
+      notice.value = `已导入 ${result.result.count} 题，首学 ${result.result.learned_count} 题。`
+    }
+    await load()
+    emit('changed')
+  },
+  async onRejected(_command, cause) { error.value = errorMessage(cause); await load() },
+  onUncertain(command) {
+    error.value = command.kind === 'import' ? '网络未能确认导入结果。已保留原请求与预览，可直接重试。'
+      : command.kind === 'save' ? '网络未能确认保存结果。已保留原请求，可直接重试。'
+      : '网络未能确认标记结果。已保留原请求，可直接重试。'
+  },
+  onEffectError(cause) { error.value = `操作已确认，但页面更新失败：${errorMessage(cause)}` },
+})
+const { busy, locked } = write
+const pendingSave = computed(() => write.pending.value?.kind === 'save' ? write.pending.value : null)
+const uncertainMark = computed(() => write.pending.value?.kind === 'mark' ? write.pending.value : null)
+const pendingImport = computed(() => write.pending.value?.kind === 'import' ? write.pending.value.payload : null)
+const importing = computed(() => busy.value && !!pendingImport.value)
 
 let alive = true
 let contextToken = 0
@@ -23,7 +69,6 @@ const search = ref('')
 const sourceFilter = ref<string>('')
 const selected = ref<string[]>([])
 const markScope = ref<'self' | 'both'>('self')
-const uncertainMark = ref<{ roles: string[]; questionIds: string[]; requestIds: string[] } | null>(null)
 
 const partner = computed(() => props.members.find(member => member.id !== props.role.id) ?? null)
 
@@ -75,14 +120,12 @@ onMounted(() => { void load() })
 watch(() => [props.spaceId, props.role.id] as const, () => {
   contextToken++
   selected.value = []
-  uncertainMark.value = null
+  write.reset()
   error.value = ''
   notice.value = ''
   editor.value = null
   preview.value = []
   originalPaste.value = ''
-  pendingSave.value = null
-  pendingImport.value = null
   if (props.spaceId) void load()
 })
 
@@ -104,7 +147,6 @@ interface EditorState {
 }
 
 const editor = ref<EditorState | null>(null)
-const pendingSave = ref<{ payload: RpcArgs<'space_save_question'>; label: string } | null>(null)
 
 function signatureOf(state: { title: string; answer: string; source: string }): string {
   return JSON.stringify([state.title, state.answer, state.source])
@@ -124,44 +166,12 @@ function openEditor(question?: Question) {
   }
   state.signature = signatureOf(state)
   editor.value = state
-  pendingSave.value = null
   error.value = ''
   notice.value = ''
 }
 
 async function sendSave(payload: RpcArgs<'space_save_question'>, label: string) {
-  const token = contextToken
-  busy.value = true
-  error.value = ''
-  try {
-    const saved = await rpc('space_save_question', payload)
-    if (!alive || token !== contextToken) return
-    pendingSave.value = null
-    if (editor.value && editor.value.id === saved?.id) {
-      editor.value.version = saved.version
-      editor.value.title = saved.title
-      editor.value.answer = saved.answer_markdown
-      editor.value.source = saved.source ?? ''
-      editor.value.signature = signatureOf(editor.value)
-      editor.value = null
-    }
-    notice.value = `已保存「${label}」。保存不会创建学习进度，需要时再标记今天学了。`
-    await load()
-    emit('changed')
-  } catch (cause) {
-    if (!alive || token !== contextToken) return
-    if (isUncertain(cause)) {
-      // 原请求内容冻结：重试时原样重发，界面编辑不会改变同一次请求。
-      pendingSave.value = { payload, label }
-      error.value = '网络未能确认保存结果。已保留原请求，可直接重试。'
-    } else {
-      error.value = errorMessage(cause)
-      pendingSave.value = null
-      await load()
-    }
-  } finally {
-    if (alive && token === contextToken) busy.value = false
-  }
+  await write.start({ kind: 'save', payload, label })
 }
 
 async function saveEditor() {
@@ -189,46 +199,12 @@ async function saveEditor() {
   await sendSave(payload, state.title.trim())
 }
 
-async function retrySave() {
-  if (!pendingSave.value || busy.value) return
-  const pending = pendingSave.value
-  await sendSave(pending.payload, pending.label)
-}
+async function retrySave() { if (pendingSave.value) await write.retry() }
 
 /* ---------- 标记学过 ---------- */
 
 async function sendMark(roles: string[], questionIds: string[], requestIds: string[]) {
-  const token = contextToken
-  busy.value = true
-  error.value = ''
-  try {
-    for (let index = 0; index < roles.length; index += 1) {
-      await rpc('space_mark_learned', {
-        p_space: props.spaceId,
-        p_role: roles[index],
-        p_question_ids: questionIds,
-        p_request_id: requestIds[index],
-      })
-    }
-    if (!alive || token !== contextToken) return
-    uncertainMark.value = null
-    selected.value = []
-    notice.value = `已标记 ${questionIds.length} 题。重复标记不会重置原有阶段。`
-    await load()
-    emit('changed')
-  } catch (cause) {
-    if (!alive || token !== contextToken) return
-    if (isUncertain(cause)) {
-      uncertainMark.value = { roles, questionIds, requestIds }
-      error.value = '网络未能确认标记结果。已保留原请求，可直接重试。'
-    } else {
-      error.value = errorMessage(cause)
-      uncertainMark.value = null
-      await load()
-    }
-  } finally {
-    if (alive && token === contextToken) busy.value = false
-  }
+  await write.start({ kind: 'mark', spaceId: props.spaceId, roles, questionIds, requestIds })
 }
 
 async function markLearned() {
@@ -242,11 +218,7 @@ async function markLearned() {
   await sendMark(roles, ids, roles.map(() => crypto.randomUUID()))
 }
 
-async function retryMark() {
-  if (!uncertainMark.value || busy.value) return
-  const pending = uncertainMark.value
-  await sendMark(pending.roles, pending.questionIds, pending.requestIds)
-}
+async function retryMark() { if (uncertainMark.value) await write.retry() }
 
 /* ---------- 粘贴导入 ---------- */
 
@@ -274,8 +246,6 @@ const preview = ref<PreviewItem[]>([])
 const batchId = ref('')
 const previewWarnings = ref<string[]>([])
 const learners = ref<'store' | 'self' | 'both'>('self')
-const pendingImport = ref<RpcArgs<'space_confirm_import'> | null>(null)
-const importing = ref(false)
 
 function existingFor(title: string) {
   const key = normalizeTitle(title)
@@ -288,7 +258,6 @@ function buildPreview() {
   const result = parsePaste({ html: pasteHtml.value, text: pasteText.value })
   previewWarnings.value = result.warnings.slice()
   batchId.value = crypto.randomUUID()
-  pendingImport.value = null
   const seen = new Set<string>()
   preview.value = result.items.map((item: ParsedQuestion, index: number) => {
     const key = normalizeTitle(item.title)
@@ -430,39 +399,7 @@ function importItems(): ImportItem[] {
 }
 
 async function sendImport(payload: RpcArgs<'space_confirm_import'>) {
-  const token = contextToken
-  busy.value = true
-  importing.value = true
-  error.value = ''
-  try {
-    const result = await rpc('space_confirm_import', payload)
-    if (!alive || token !== contextToken) return
-    pendingImport.value = null
-    preview.value = []
-    previewWarnings.value = []
-    originalPaste.value = ''
-    pasteHtml.value = ''
-    pasteText.value = ''
-    importOpen.value = false
-    notice.value = `已导入 ${Number(result?.count ?? 0)} 题，首学 ${Number(result?.learned_count ?? 0)} 题。`
-    await load()
-    emit('changed')
-  } catch (cause) {
-    if (!alive || token !== contextToken) return
-    if (isUncertain(cause)) {
-      pendingImport.value = payload
-      error.value = '网络未能确认导入结果。已保留原请求与预览，可直接重试。'
-    } else {
-      error.value = errorMessage(cause)
-      pendingImport.value = null
-      await load()
-    }
-  } finally {
-    if (alive && token === contextToken) {
-      busy.value = false
-      importing.value = false
-    }
-  }
+  await write.start({ kind: 'import', payload })
 }
 
 async function confirmImport() {
@@ -490,19 +427,14 @@ async function confirmImport() {
   await sendImport(payload)
 }
 
-async function retryImport() {
-  if (!pendingImport.value || busy.value) return
-  await sendImport(pendingImport.value)
-}
+async function retryImport() { if (pendingImport.value) await write.retry() }
 
 function closeImport() {
-  if (busy.value) return
+  if (locked.value) return
   importOpen.value = false
   preview.value = []
   previewWarnings.value = []
-  pendingImport.value = null
 }
-const locked = computed(() => busy.value || !!pendingSave.value || !!pendingImport.value || importing.value || !!uncertainMark.value)
 // 合成锁：只要有未确认的写入结果就同步锁住父页面的角色切换，避免丢掉原请求。
 watch(locked, value => emit('busy', value), { flush: 'sync' })
 </script>

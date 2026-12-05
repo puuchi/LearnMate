@@ -9,7 +9,8 @@ import interactionPlugin from '@fullcalendar/interaction'
 import luxon3Plugin from '@fullcalendar/luxon3'
 import zhCn from '@fullcalendar/core/locales/zh-cn'
 import { DateTime } from 'luxon'
-import { errorMessage, isUncertain, rpc } from '../../lib/supabase'
+import { errorMessage, rpc } from '../../lib/supabase'
+import { useWriteRequest } from '../../lib/useWriteRequest'
 import type { Member, RpcArgs, Schedule } from '../../lib/types'
 import {
   FILTER_LABELS, FILTER_OPTIONS, TIME_ZONE, blankForm, canEdit, defaultView, dragForm,
@@ -20,7 +21,6 @@ import {
 const props = defineProps<{ spaceId: string; role: Member; members: Member[] }>()
 const emit = defineEmits<{ busy: [value: boolean] }>()
 
-const busy = ref(false)
 
 let alive = true
 let contextToken = 0
@@ -34,15 +34,49 @@ const calendarReady = ref(false)
 const error = ref('')
 const notice = ref('')
 const form = ref<ScheduleForm | null>(null)
-const deleting = ref(false)
-const pendingSave = ref<{ payload: RpcArgs<'space_save_schedule'>; form: ScheduleForm; revert?: () => void } | null>(null)
-const pendingDelete = ref<{ payload: RpcArgs<'space_delete_schedule'>; id: string } | null>(null)
+type CalendarWrite =
+  | { kind: 'save'; payload: RpcArgs<'space_save_schedule'>; form: ScheduleForm; revert?: () => void }
+  | { kind: 'delete'; payload: RpcArgs<'space_delete_schedule'>; id: string }
+const write = useWriteRequest<CalendarWrite, Schedule | null>({
+  async execute(command) {
+    if (command.kind === 'save') return await rpc('space_save_schedule', command.payload)
+    await rpc('space_delete_schedule', command.payload)
+    return null
+  },
+  onAttempt() { error.value = '' },
+  async onSuccess(command, saved) {
+    form.value = null
+    if (command.kind === 'save' && saved) {
+      notice.value = '日程已保存。'
+      const index = schedules.value.findIndex(item => item.id === saved.id)
+      if (index >= 0) schedules.value[index] = saved
+      await load()
+    } else if (command.kind === 'delete') {
+      schedules.value = schedules.value.filter(item => item.id !== command.id)
+      notice.value = '日程已删除。'
+    }
+  },
+  async onRejected(command, cause) {
+    if (command.kind === 'save') { command.revert?.(); form.value = null }
+    error.value = errorMessage(cause)
+    await load()
+  },
+  onUncertain(command) {
+    error.value = command.kind === 'save'
+      ? '网络未能确认保存结果。已保留原请求，可直接重试。'
+      : '网络未能确认删除结果。已保留原请求，可直接重试。'
+  },
+  onEffectError(cause) { error.value = `操作已确认，但页面更新失败：${errorMessage(cause)}` },
+})
+const { busy, locked } = write
+const pendingSave = computed(() => write.pending.value?.kind === 'save' ? write.pending.value : null)
+const pendingDelete = computed(() => write.pending.value?.kind === 'delete' ? write.pending.value : null)
+const deleting = computed(() => busy.value && !!pendingDelete.value)
 let readSeq = 0
 
 const partner = computed(() => partnerOf(props.members, props.role.id))
 const shown = computed(() => visibleSchedules(schedules.value, filter.value, props.role.id, partner.value?.id ?? null))
 const events = computed(() => toEvents(shown.value, props.members, props.role.id))
-const locked = computed(() => busy.value || !!pendingSave.value || !!pendingDelete.value)
 // 合成锁：未确认的写入/删除结果期间同步锁住父页面，避免切角色丢请求。
 watch(locked, value => emit('busy', value), { flush: 'sync' })
 
@@ -79,8 +113,7 @@ async function load() {
 watch(() => [props.spaceId, props.role.id] as const, () => {
   contextToken++
   form.value = null
-  pendingSave.value = null
-  pendingDelete.value = null
+  write.reset()
   error.value = ''
   notice.value = ''
   if (props.spaceId) {
@@ -131,36 +164,7 @@ function openEdit(id: string) {
 }
 
 async function sendSave(payload: RpcArgs<'space_save_schedule'>, snapshot: ScheduleForm, revert?: () => void) {
-  const token = contextToken
-  busy.value = true
-  error.value = ''
-  try {
-    const saved = await rpc('space_save_schedule', payload)
-    if (!alive || token !== contextToken) return
-    pendingSave.value = null
-    notice.value = '日程已保存。'
-    form.value = null
-    if (saved?.id) {
-      const index = schedules.value.findIndex(item => item.id === saved.id)
-      if (index >= 0) schedules.value[index] = saved
-      else if (!revert) void load()
-    }
-    await load()
-  } catch (cause) {
-    if (!alive || token !== contextToken) return
-    if (isUncertain(cause)) {
-      // 网络不确定：保留原请求内容与卡片，重试时原样重发。
-      pendingSave.value = { payload, form: { ...snapshot }, revert }
-      error.value = '网络未能确认保存结果。已保留原请求，可直接重试。'
-    } else {
-      if (revert) revert()
-      form.value = null
-      error.value = errorMessage(cause)
-      await load()
-    }
-  } finally {
-    if (alive && token === contextToken) busy.value = false
-  }
+  await write.start({ kind: 'save', payload, form: snapshot, revert })
 }
 
 async function submitForm() {
@@ -176,41 +180,10 @@ async function submitForm() {
   await sendSave(payload, { ...form.value })
 }
 
-async function retrySave() {
-  if (!pendingSave.value || busy.value) return
-  const pending = pendingSave.value
-  await sendSave(pending.payload, pending.form, pending.revert)
-}
+async function retrySave() { if (pendingSave.value) await write.retry() }
 
 async function sendDelete(payload: RpcArgs<'space_delete_schedule'>, id: string) {
-  const token = contextToken
-  busy.value = true
-  deleting.value = true
-  error.value = ''
-  try {
-    await rpc('space_delete_schedule', payload)
-    if (!alive || token !== contextToken) return
-    pendingDelete.value = null
-    schedules.value = schedules.value.filter(item => item.id !== id)
-    notice.value = '日程已删除。'
-    form.value = null
-  } catch (cause) {
-    if (!alive || token !== contextToken) return
-    if (isUncertain(cause)) {
-      // 删除结果不明：冻结原 payload 与 id，确认前不关闭表单、不换上下文。
-      pendingDelete.value = { payload, id }
-      error.value = '网络未能确认删除结果。已保留原请求，可直接重试。'
-    } else {
-      error.value = errorMessage(cause)
-      pendingDelete.value = null
-      await load()
-    }
-  } finally {
-    if (alive && token === contextToken) {
-      busy.value = false
-      deleting.value = false
-    }
-  }
+  await write.start({ kind: 'delete', payload, id })
 }
 
 async function removeForm() {
@@ -231,11 +204,7 @@ async function removeForm() {
   await sendDelete(payload, schedule.id)
 }
 
-async function retryDelete() {
-  if (!pendingDelete.value || busy.value) return
-  const pending = pendingDelete.value
-  await sendDelete(pending.payload, pending.id)
-}
+async function retryDelete() { if (pendingDelete.value) await write.retry() }
 
 function commitDrag(arg: { event: { id: string, start: Date | null, end: Date | null }, revert: () => void }) {
   if (!canOpenForm()) { arg.revert(); return }

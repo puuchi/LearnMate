@@ -30,7 +30,7 @@ export function errorMessage(error: unknown): string {
 export function isUncertain(error: unknown): boolean {
   if (!error || typeof error !== 'object') return true
   const code = 'code' in error ? String(error.code) : ''
-  // SQLSTATE 表示服务端已明确拒绝，网络/网关错误则保留原请求。
+  // 业务 SQLSTATE / Data API 拒绝是明确失败；连接、资源或未知异常保留原请求。
   if (/^PGRST\d+$/.test(code)) return false
-  return !/^[0-9A-Z]{5}$/.test(code) || /^5[34]/.test(code)
+  return !/^[0-9A-Z]{5}$/.test(code) || /^(?:08|5[34])/.test(code)
 }
