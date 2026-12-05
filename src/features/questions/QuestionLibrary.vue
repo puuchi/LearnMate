@@ -2,9 +2,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { errorMessage, rpc } from '../../lib/supabase'
 import { useWriteRequest } from '../../lib/useWriteRequest'
-import type { ImportItem, Member, Question, RpcArgs, RpcResult } from '../../lib/types'
+import type { Member, Question, RpcArgs, RpcResult } from '../../lib/types'
 import { renderMarkdown } from '../../lib/markdown'
-import { mergeParsed, normalizeTitle, parsePaste, splitParsed, type ParsedQuestion } from './parser'
+import { useImportDraft } from './useImportDraft'
 
 const props = defineProps<{ spaceId: string; role: Member; members: Member[] }>()
 const emit = defineEmits<{ changed: []; busy: [value: boolean] }>()
@@ -36,8 +36,7 @@ const write = useWriteRequest<LibraryWrite, LibraryResult>({
       selected.value = []
       notice.value = `已标记 ${result.questionIds.length} 题。重复标记不会重置原有阶段。`
     } else {
-      preview.value = []; previewWarnings.value = []; originalPaste.value = ''
-      pasteHtml.value = ''; pasteText.value = ''; importOpen.value = false
+      draft.confirmed()
       notice.value = `已导入 ${result.result.count} 题，首学 ${result.result.learned_count} 题。`
     }
     await load()
@@ -65,6 +64,12 @@ const library = ref<Question[]>([])
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
+const draft = useImportDraft(() => library.value, (kind, message) => {
+  if (kind === 'error') error.value = message
+  else notice.value = message
+})
+const { importOpen, pasteText, originalPaste, preview, previewWarnings, learners,
+  parseTyped, mergeSelected, splitItem } = draft
 const search = ref('')
 const sourceFilter = ref<string>('')
 const selected = ref<string[]>([])
@@ -124,8 +129,7 @@ watch(() => [props.spaceId, props.role.id] as const, () => {
   error.value = ''
   notice.value = ''
   editor.value = null
-  preview.value = []
-  originalPaste.value = ''
+  draft.reset()
   if (props.spaceId) void load()
 })
 
@@ -222,68 +226,6 @@ async function retryMark() { if (uncertainMark.value) await write.retry() }
 
 /* ---------- 粘贴导入 ---------- */
 
-interface PreviewItem {
-  key: string
-  newId: string
-  title: string
-  answer: string
-  source: string
-  warnings: string[]
-  include: boolean
-  choice: 'create' | 'reuse' | 'update'
-  existing: { id: string; title: string; version: number } | null
-  allowDuplicate: boolean
-  batchDuplicate: boolean
-  mergeSelected: boolean
-  splitAt: number
-}
-
-const importOpen = ref(false)
-const pasteHtml = ref('')
-const pasteText = ref('')
-const originalPaste = ref('')
-const preview = ref<PreviewItem[]>([])
-const batchId = ref('')
-const previewWarnings = ref<string[]>([])
-const learners = ref<'store' | 'self' | 'both'>('self')
-
-function existingFor(title: string) {
-  const key = normalizeTitle(title)
-  if (!key) return null
-  const found = library.value.find(question => normalizeTitle(question.title) === key)
-  return found ? { id: found.id, title: found.title, version: found.version } : null
-}
-
-function buildPreview() {
-  const result = parsePaste({ html: pasteHtml.value, text: pasteText.value })
-  previewWarnings.value = result.warnings.slice()
-  batchId.value = crypto.randomUUID()
-  const seen = new Set<string>()
-  preview.value = result.items.map((item: ParsedQuestion, index: number) => {
-    const key = normalizeTitle(item.title)
-    const existing = existingFor(item.title)
-    const batchDuplicate = !!key && seen.has(key)
-    if (key) seen.add(key)
-    const warnings = item.warnings.slice()
-    if (existing) warnings.push(`题库里已有同名题「${existing.title}」（版本 ${existing.version}）：请选择复用、更新答案或保存为异题。`)
-    if (batchDuplicate) warnings.push('本次粘贴中前面有同名题：请选择合并，或确认保存为异题。')
-    return {
-      key: `${index}-${crypto.randomUUID()}`,
-      newId: crypto.randomUUID(),
-      title: item.title,
-      answer: item.answer,
-      source: item.source || '语雀',
-      warnings,
-      include: true,
-      choice: existing ? 'reuse' : 'create',
-      existing,
-      allowDuplicate: false,
-      batchDuplicate,
-      mergeSelected: false,
-      splitAt: item.answer.length,
-    }
-  })
-}
 
 async function readClipboard() {
   try {
@@ -308,10 +250,7 @@ async function pasteFromClipboard() {
     error.value = '无法直接读取剪贴板，请在下面输入框里按 Ctrl+V 粘贴。'
     return
   }
-  pasteHtml.value = clip.html
-  pasteText.value = clip.text
-  originalPaste.value = clip.text || clip.html
-  buildPreview()
+  draft.accept(clip)
 }
 
 function onPaste(event: ClipboardEvent) {
@@ -321,119 +260,21 @@ function onPaste(event: ClipboardEvent) {
   const text = data.getData('text/plain')
   if (!html && !text) return
   event.preventDefault()
-  pasteHtml.value = html
-  pasteText.value = text
-  originalPaste.value = text || html
-  buildPreview()
+  draft.accept({ html, text })
 }
 
-function parseTyped() {
-  originalPaste.value = pasteText.value || pasteHtml.value
-  buildPreview()
-}
-
-function mergeSelected() {
-  const indexes = preview.value.map((item, index) => (item.mergeSelected ? index : -1)).filter(index => index >= 0)
-  if (indexes.length < 2) {
-    error.value = '请勾选两道以上相邻的题再合并。'
-    return
-  }
-  const contiguous = indexes.every((index, position) => position === 0 || index === indexes[position - 1] + 1)
-  if (!contiguous) {
-    error.value = '只能合并相邻的题。'
-    return
-  }
-  const first = preview.value[indexes[0]]
-  const rest = indexes.slice(1).map(index => preview.value[index])
-  const merged = mergeParsed(
-    { title: first.title, answer: first.answer, source: first.source, warnings: first.warnings },
-    rest.map(item => ({ title: item.title, answer: item.answer, source: item.source, warnings: item.warnings })),
-  )
-  first.title = merged.title
-  first.answer = merged.answer
-  first.warnings = merged.warnings
-  first.mergeSelected = false
-  preview.value = preview.value.filter((_, index) => !indexes.slice(1).includes(index))
-  notice.value = '已合并相邻题，确认前仍可继续修改。'
-}
-
-function splitItem(index: number) {
-  const item = preview.value[index]
-  const parts = splitParsed(
-    { title: item.title, answer: item.answer, source: item.source, warnings: item.warnings },
-    item.splitAt,
-  )
-  if (!parts) {
-    error.value = '请在答案中选好分割位置，前后都要有内容。'
-    return
-  }
-  const next = preview.value.slice()
-  next.splice(index, 1, { ...item, answer: parts[0].answer, warnings: parts[0].warnings })
-  next.splice(index + 1, 0, {
-    ...item,
-    key: `${index}-${crypto.randomUUID()}`,
-    newId: crypto.randomUUID(),
-    title: parts[1].title,
-    answer: parts[1].answer,
-    warnings: parts[1].warnings,
-    existing: existingFor(parts[1].title),
-    choice: existingFor(parts[1].title) ? 'reuse' : 'create',
-  })
-  preview.value = next
-  notice.value = '已拆分为两道题，确认前仍可继续修改。'
-}
-
-function importItems(): ImportItem[] {
-  return preview.value.filter(item => item.include).map(item => {
-    const base: ImportItem = {
-      id: item.choice === 'create' ? item.newId : item.existing?.id ?? item.newId,
-      title: item.title.trim(),
-      answer_markdown: item.answer,
-      source: item.source.trim() || null,
-      action: item.choice,
-      expected_version: item.choice === 'create' ? null : item.existing?.version ?? null,
-    }
-    if (item.choice === 'create' && item.allowDuplicate) base.allow_duplicate = true
-    return base
-  })
-}
-
-async function sendImport(payload: RpcArgs<'space_confirm_import'>) {
-  await write.start({ kind: 'import', payload })
-}
 
 async function confirmImport() {
   if (busy.value) return
-  const items = importItems()
-  if (!items.length) {
-    error.value = '没有勾选要导入的题目。'
-    return
-  }
-  const unresolved = preview.value.filter(item => item.include
-    && item.choice === 'create' && (item.existing || item.batchDuplicate) && !item.allowDuplicate)
-  if (unresolved.length) {
-    error.value = '有同名题还没决定：请选择复用、更新答案，或明确勾选保存为异题。'
-    return
-  }
-  const payload: RpcArgs<'space_confirm_import'> = {
-    p_space: props.spaceId,
-    p_uploader: props.role.id,
-    p_batch_id: batchId.value || crypto.randomUUID(),
-    p_items: items,
-    p_learners: learners.value === 'both'
-      ? props.members.map(member => member.id)
-      : learners.value === 'self' ? [props.role.id] : [],
-  }
-  await sendImport(payload)
+  const payload = draft.toPayload(props.spaceId, props.role.id, props.members.map(member => member.id))
+  if (payload) await write.start({ kind: 'import', payload })
 }
 
 async function retryImport() { if (pendingImport.value) await write.retry() }
 
 function closeImport() {
   if (locked.value) return
-  importOpen.value = false
-  preview.value = []
-  previewWarnings.value = []
+  draft.close()
 }
 // 合成锁：只要有未确认的写入结果就同步锁住父页面的角色切换，避免丢掉原请求。
 watch(locked, value => emit('busy', value), { flush: 'sync' })
