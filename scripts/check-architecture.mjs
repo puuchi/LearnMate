@@ -131,11 +131,16 @@ export function inspectSource(file, source) {
     : [{ content: source, startLine: 1 }]
   const dependencies = []
   const rpcGenerics = []
+  const rpcBypasses = []
   for (const block of blocks) {
     if (!block.content.trim()) continue
     const scriptFile = ts.createSourceFile(file, block.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
     const lineOf = node => block.startLine + scriptFile.getLineAndCharacterOfPosition(node.getStart(scriptFile)).line
     walk(scriptFile, node => {
+      if ((ts.isPropertyAccessExpression(node) && node.name.text === RPC_NAME)
+        || (ts.isElementAccessExpression(node) && node.argumentExpression && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === RPC_NAME)) {
+        rpcBypasses.push({ line: lineOf(node) })
+      }
       if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
         dependencies.push({ specifier: node.moduleSpecifier.text, line: lineOf(node), typeOnly: isTypeOnlyImport(node), dynamic: false, kind: 'import' })
         return
@@ -166,7 +171,7 @@ export function inspectSource(file, source) {
       }
     })
   }
-  return { dependencies, rpcGenerics }
+  return { dependencies, rpcGenerics, rpcBypasses }
 }
 
 function canonicalCycle(cycle) {
@@ -244,7 +249,11 @@ export function analyzeSources(sources, options = {}) {
   const edges = []
   const graph = new Map()
   for (const file of [...modules.keys()].sort()) {
-    const { dependencies, rpcGenerics } = inspectSource(file, modules.get(file))
+    const { dependencies, rpcGenerics, rpcBypasses } = inspectSource(file, modules.get(file))
+    if (file !== SDK_ALLOWED_FILE) for (const access of rpcBypasses) {
+      report({ rule: RULE.sdkImport, file, line: access.line,
+        message: `禁止绕过类型契约访问 .rpc；只有 ${SDK_ALLOWED_FILE} 可以访问 SDK RPC。` })
+    }
     const deps = new Set()
     for (const dependency of dependencies) {
       if (isExternalSpecifier(dependency.specifier)) {

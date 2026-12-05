@@ -251,12 +251,21 @@ describe('Supabase SDK 边界', () => {
   })
 })
 
+describe('禁止绕过 RPC 传输', () => {
+  it('直接调用、索引访问和保存 SDK rpc 方法均被拦截，传输入口除外', () => {
+    for (const expression of ["client.rpc('space_open', {})", "client['rpc']('space_open', {})", 'const bypass = client.rpc']) {
+      const result = analyzeSources(virtual({ 'src/lib/other.ts': expression }))
+      expect(violationsOf(result, RULE.sdkImport)).toHaveLength(1)
+    }
+    expect(analyzeSources(virtual({ 'src/lib/supabase.ts': "client.rpc('space_open', {})" })).ok).toBe(true)
+  })
+})
+
 describe('真实仓库与 CLI', () => {
-  it('真实 src 没有分层、循环与悬空引用违规（rpc 泛型由迁移与 CI 门禁兜底）', () => {
+  it('真实 src 的所有架构规则均通过，无迁移豁免', () => {
     const { sources, existingFiles } = collectProjectSources(ROOT)
     const result = analyzeSources(sources, { existingFiles })
-    const blocking = result.violations.filter(violation => violation.rule !== RULE.rpcGeneric)
-    expect(blocking).toEqual([])
+    expect(result.violations).toEqual([])
     expect(result.modules).toContain('src/lib/supabase.ts')
     expect(result.modules.every(module => SOURCE_EXTENSIONS.test(module))).toBe(true)
   })

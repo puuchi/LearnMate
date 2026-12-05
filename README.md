@@ -32,8 +32,10 @@ npm.cmd run dev
 
 ```powershell
 npm.cmd test          # 前端单元测试：队列、日期、Markdown、题卡、题库/解析、日历、备份
-npm.cmd run build     # TypeScript 检查 + 生产构建（当前有 582 kB 单包体积警告，非阻塞）
+npm.cmd run build     # TypeScript 检查 + 生产构建（题库、日历按模块懒加载）
 npm.cmd run test:db   # 临时真实 PostgreSQL：迁移、权限、角色/上传、再练/撤销、导入、日程、并发
+npm.cmd run test:contract # 隔离 PostgreSQL 实际调用全部客户端 RPC，校验参数与返回 JSON
+npm.cmd run verify    # AST 架构门禁 + 单测 + 类型检查和构建（不需要 Docker）
 npm.cmd run test:e2e  # 未配置后端时跑无后端冒烟；配置 E2E_BACKEND_URL 后跑真实双设备流程
 npm.cmd run test:local # 本地真实匿名会话 + Data API 接口验收
 npm.cmd run test:backup # 加密备份/恢复单测与隔离演练
@@ -48,6 +50,7 @@ $s = (npx.cmd supabase status -o json 2>$null | ConvertFrom-Json)
 $env:E2E_BACKEND_URL = $s.API_URL
 $env:SUPABASE_ANON_KEY = $s.ANON_KEY
 $env:SUPABASE_SERVICE_ROLE_KEY = $s.SERVICE_ROLE_KEY
+$env:SUPABASE_URL = $s.API_URL
 npm.cmd run test:local
 npm.cmd run test:e2e
 ```
@@ -57,14 +60,16 @@ npm.cmd run test:e2e
 ## 目录
 
 - `src/App.vue`：匿名会话、私密链接授权、本机角色选择。
-- `src/Workspace.vue`：统一题单、来源切换、选题、答题、再练与撤销。
-- `src/features/review/`：队列与题卡。
-- `src/features/questions/`：题库、上传归属、语雀解析与批量导入。
+- `src/Workspace.vue`：导航、角色切换锁、模块间变化通知；题库与日历按需加载。
+- `src/features/review/`：独立复习工作区、题单、队列、题卡、再练和撤销。
+- `src/features/questions/`：题库、上传归属、笔记解析、独立导入草稿与批量确认。
 - `src/features/calendar/`：日程视图与表单。
-- `src/lib/`：Supabase 客户端、接口类型、安全 Markdown。
+- `src/lib/`：可执行 RPC 契约、唯一 SDK 传输入口、公共写入状态、安全 Markdown。
 - `supabase/migrations/`：表、空间 RLS、事务 RPC（追加迁移，旧历史保留）。
 - `tests/`：单元测试、`database/current/` 数据库测试（含 `concurrency/`）、`e2e/` 浏览器验收。
 - `scripts/`、`ops/`：空间初始化、免费部署、加密备份与恢复。
+
+架构地图、状态所有权、决策记录、逐批结果及未实现产品任务见 [架构治理记录](docs/architecture-governance.md)。`npm.cmd run check:architecture -- --json` 输出当前源码依赖图；`.github/workflows/verify.yml` 为 CI 验证入口。
 
 ## 免费部署与备份
 

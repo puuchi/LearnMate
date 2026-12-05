@@ -69,9 +69,9 @@ const write = useWriteRequest<CalendarWrite, Schedule | null>({
   onEffectError(cause) { error.value = `操作已确认，但页面更新失败：${errorMessage(cause)}` },
 })
 const { busy, locked } = write
-const pendingSave = computed(() => write.pending.value?.kind === 'save' ? write.pending.value : null)
-const pendingDelete = computed(() => write.pending.value?.kind === 'delete' ? write.pending.value : null)
-const deleting = computed(() => busy.value && !!pendingDelete.value)
+const pendingSave = computed(() => !busy.value && write.pending.value?.kind === 'save' ? write.pending.value : null)
+const pendingDelete = computed(() => !busy.value && write.pending.value?.kind === 'delete' ? write.pending.value : null)
+const deleting = computed(() => busy.value && write.pending.value?.kind === 'delete')
 let readSeq = 0
 
 const partner = computed(() => partnerOf(props.members, props.role.id))

@@ -51,10 +51,10 @@ const write = useWriteRequest<LibraryWrite, LibraryResult>({
   onEffectError(cause) { error.value = `操作已确认，但页面更新失败：${errorMessage(cause)}` },
 })
 const { busy, locked } = write
-const pendingSave = computed(() => write.pending.value?.kind === 'save' ? write.pending.value : null)
-const uncertainMark = computed(() => write.pending.value?.kind === 'mark' ? write.pending.value : null)
-const pendingImport = computed(() => write.pending.value?.kind === 'import' ? write.pending.value.payload : null)
-const importing = computed(() => busy.value && !!pendingImport.value)
+const pendingSave = computed(() => !busy.value && write.pending.value?.kind === 'save' ? write.pending.value : null)
+const uncertainMark = computed(() => !busy.value && write.pending.value?.kind === 'mark' ? write.pending.value : null)
+const pendingImport = computed(() => !busy.value && write.pending.value?.kind === 'import' ? write.pending.value.payload : null)
+const importing = computed(() => busy.value && write.pending.value?.kind === 'import')
 
 let alive = true
 let contextToken = 0

@@ -25,7 +25,7 @@
 - `space_open(p_key text)`：自动取得匿名 Auth 会话后调用，授予当前会话空间访问，返回 `{id,title,members:Member[]}`。
 - `space_context(p_space)`：已有授权会话恢复空间，返回同上。
 - `space_today(p_space,p_role,p_source)`：按上传来源返回候选题及当前答题角色状态。未练题 version=0,pending=false,can_start=true；已学题遵循到期/今日完成/稍后再练。默认题单筛 pending/今日完成，选题器用 can_start。reason=`new|due|overdue|again|unlearned|completed`。
-- `space_submit(p_space,p_role,p_question,p_rating text,p_seen_date date,p_expected_version int,p_question_version int,p_request_id)`：rating=`mastered|unmastered`，返回 `{record_id,due_date,version}`。首次答未练题允许 version=0；提交成功才创建进度。已完成后须先标记稍后再练才能再次评价。顺序重试原样返回原回执；同一请求并发时只有一个事务成功，另一个得到 `ALREADY_COMPLETED`，不会重复记账，改动内容的同请求被 `REQUEST_MISMATCH` 拒绝。
+- `space_submit(p_space,p_role,p_question,p_rating text,p_seen_date date,p_expected_version int,p_question_version int,p_request_id)`：rating=`mastered|unmastered`，返回 `{record_id,due_date,version}`。首次答未练题允许 version=0；提交成功才创建进度。已完成后须先标记稍后再练才能再次评价。顺序重试及同一请求同内容并发均返回原回执，只产生一次评价；不同请求同时评价已完成题时，后到者可被 `ALREADY_COMPLETED` 拒绝。改动内容的同请求被 `REQUEST_MISMATCH` 拒绝。
 - `space_again(p_space,p_role,p_question,p_waiting boolean,p_seen_date date,p_expected_version int,p_request_id)`：当日稍后再练/取消，返回 `{version}`。标记当天有效、不改排期；标记前必须完成过一次答题，取消不要求记录仍有效。
 - `space_undo(p_space,p_role,p_record_id,p_expected_version int,p_request_id)`：核对同空间同角色当天最近有效题目记录，不要求识别持机人，返回 `{due_date,version}`。不覆盖后来独立的稍后再练变更。
 - `space_library(p_space,p_source default null)`：返回 Question[]。null 为整个空间题库；传角色 ID 则只取该角色上传的题。

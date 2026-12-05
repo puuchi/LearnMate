@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ReviewWorkspace from './features/review/ReviewWorkspace.vue'
-import QuestionLibrary from './features/questions/QuestionLibrary.vue'
-import StudyCalendar from './features/calendar/StudyCalendar.vue'
 import type { Member, Space } from './lib/types'
+import { asyncFeature } from './lib/asyncFeature'
+const QuestionLibrary = asyncFeature(() => import('./features/questions/QuestionLibrary.vue').then(module => module.default))
+const StudyCalendar = asyncFeature(() => import('./features/calendar/StudyCalendar.vue').then(module => module.default))
 
 const props = defineProps<{ space: Space; role: Member }>()
 const emit = defineEmits<{ switchRole: [id: string]; busy: [value: boolean] }>()
