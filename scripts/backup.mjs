@@ -8,7 +8,7 @@
 //   BACKUP_PASSWORD       备份加密口令（≥8 位，建议 16 位以上随机串）
 // 可选：
 //   BACKUP_KEEP           保留份数，默认 7（1-90）
-//   BACKUP_TABLES         覆盖业务表清单（逗号分隔，默认 docs/core-contract.md 的 8 张表）
+//   BACKUP_TABLES         覆盖业务表清单（逗号分隔，默认 scripts/lib/backup.mjs 的 BUSINESS_TABLES）
 //   BACKUP_DOCKER_IMAGE   没有本机 pg_dump 时使用的客户端镜像，默认 postgres:17-alpine
 //   BACKUP_SOURCE_LABEL   写进清单的来源说明，如 "家里台式机"
 //   PG_DATABASE/PG_USER/  PG_CONTAINER 模式下使用

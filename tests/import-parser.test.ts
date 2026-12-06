@@ -138,3 +138,77 @@ describe('预览修正工具', () => {
     expect(splitParsed({ title: '题', answer: '答案', source: '', warnings: [] }, 2)).toBeNull()
   })
 })
+
+describe('Obsidian 双链与代码保护', () => {
+  it('双链去掉链接标记保留可读文字，附件给出明确提示', () => {
+    const items = parseMarkdown('## 进程调度\n参见 [[进程调度|调度]] 和 [[文件#标题]] 以及 ![[截图.png]]')
+    expect(items[0].answer).toContain('调度')
+    expect(items[0].answer).toContain('文件#标题')
+    expect(items[0].answer).not.toContain('[[')
+    expect(items[0].answer).toContain('附件「截图.png」')
+    expect(items[0].answer).toContain('没有随笔记取到内容')
+  })
+
+  it('围栏代码和行内代码里的双链保持字面内容', () => {
+    const items = parseMarkdown('## 题一\n```md\n[[a|b]]\n```\n行内 `[[c|d]]` 结尾')
+    expect(items[0].answer).toContain('[[a|b]]')
+    expect(items[0].answer).toContain('`[[c|d]]`')
+  })
+})
+
+describe('标签识别', () => {
+  it('显式 #标签从题名和答案里识别，代码里的字面 # 不动', () => {
+    const items = parseMarkdown('## 事务 #数据库\n答案 #事务\n```\n#不是标签\n```\n行内 `#代码`')
+    expect(items[0].title).toBe('事务')
+    expect(items[0].tags).toEqual(['数据库', '事务'])
+    expect(items[0].answer).toContain('#不是标签')
+    expect(items[0].answer).toContain('`#代码`')
+  })
+
+  it('frontmatter tags 应用到这段笔记的每道题', () => {
+    const items = parseMarkdown('---\ntags: [数据库, 事务]\n---\n## 第一题\n内容一\n## 第二题 #额外\n内容二')
+    expect(items).toHaveLength(2)
+    expect(items[0].tags).toEqual(['数据库', '事务'])
+    expect(items[1].tags).toEqual(['数据库', '事务', '额外'])
+  })
+
+  it('URL 锚点和纯数字不当作标签', () => {
+    const items = parseMarkdown('## 题一\n见 https://example.com/a#section 与 #1024')
+    expect(items[0].tags).toEqual([])
+    expect(items[0].answer).toContain('https://example.com/a#section')
+    expect(items[0].answer).toContain('#1024')
+  })
+})
+
+describe('待确认片段与问答标识', () => {
+  it('没有可靠边界时保留原文，不把首行猜成题名', () => {
+    const items = parseMarkdown('什么是事务？\n一组操作的集合。')
+    expect(items).toHaveLength(1)
+    expect(items[0].title).toBe('')
+    expect(items[0].pendingTitle).toBe(true)
+    expect(items[0].answer).toContain('什么是事务？')
+    expect(items[0].warnings.join()).toContain('没有识别到可靠的题目边界')
+  })
+
+  it('标题前的原文保留为待确认片段而不是丢弃', () => {
+    const items = parseMarkdown('笔记开头说明\n\n## 一道题\n答案内容')
+    expect(items).toHaveLength(2)
+    expect(items[0].pendingTitle).toBe(true)
+    expect(items[0].answer).toContain('笔记开头说明')
+    expect(items[1].title).toBe('一道题')
+  })
+
+  it('问答标识可以切题', () => {
+    const items = parseMarkdown('问：什么是事务？\n答：一组操作。\n问：什么是索引？\n答：加速查询。')
+    expect(items.map(item => item.title)).toEqual(['什么是事务？', '什么是索引？'])
+    expect(items[0].answer).toContain('一组操作')
+  })
+})
+
+describe('空答案提示', () => {
+  it('空答案只给内容提示，不写成阻断文案', () => {
+    const items = parseMarkdown('## 只有标题')
+    expect(items[0].warnings.join()).toContain('缺少答案')
+    expect(items[0].warnings.join()).not.toMatch(/不能|不允许|暂不/)
+  })
+})

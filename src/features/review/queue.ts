@@ -8,7 +8,7 @@ export function orderedItems(items: TodayItem[]): TodayItem[] {
 }
 export function makeQueue(items: TodayItem[], random = false, first?: string, selected?: string[], rng = Math.random): string[] {
   const chosen = selected ? new Set(selected) : null
-  const ids = orderedItems(items).filter(i => i.can_start && (chosen ? chosen.has(i.question_id) : i.pending || i.question_id === first)).map(i => i.question_id)
+  const ids = orderedItems(items).filter(i => i.can_start && (chosen ? chosen.has(i.question_id) : (i.pending && i.reason !== 'again') || i.question_id === first)).map(i => i.question_id)
   if (random) {
     for (let i = ids.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1))

@@ -55,6 +55,8 @@ jobs:
         run: npm run test:db
       - name: 客户端与真实 RPC 返回契约
         run: npm run test:contract
+      - name: 旧数据升级与完整恢复
+        run: npm run test:upgrade
       - name: 加密备份与隔离恢复演练（临时 postgres 容器）
         run: npm run test:backup
 

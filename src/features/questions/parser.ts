@@ -1,5 +1,6 @@
-// 语雀/剪贴板题目解析：HTML 优先（Turndown+GFM → Markdown），纯文本回退。
-// 边界只认标题行、外层编号序列与「第 N 题」标记；独立数字、问号、代码围栏内不切题。
+// 语雀/Obsidian/剪贴板题目解析：HTML 优先（Turndown+GFM → Markdown），纯文本回退。
+// 边界只认标题行、「问：」、外层编号与「第 N 题」标记；独立数字、问号、代码内文字不切题。
+// 双链、附件与标签先整理再切题；没有可靠边界时保留待确认片段，不把任意首行猜成题名。
 import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
 
@@ -8,6 +9,9 @@ export interface ParsedQuestion {
   answer: string
   source: string
   warnings: string[]
+  tags?: string[]
+  /** 没有可靠边界，题名需要人工确认。 */
+  pendingTitle?: boolean
 }
 
 export interface ParseResult {
@@ -20,9 +24,11 @@ const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})/
 const HEADING = /^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*$/
 const NUMBERED = /^([ \t]*)(\d{1,3})[ \t]*[.．、)）][ \t]*(\S.*)$/
 const MARKED = /^([ \t]*)第[ \t]*(\d{1,3})[ \t]*题[ \t]*[.．、:：)）]?[ \t]*(.*)$/
+const ASKED = /^[ \t]*(?:问|问题|提问|Q)[ \t]*[:：][ \t]*(\S.*)$/i
 const EMPTY_ANSWER = /^(?:答案|参考答案|正确答案|解析|答案解析|展开答案|查看答案|收起)[:：]?$/
 
-export const MISSING_ANSWER = '缺少答案：粘贴内容里没有这道题的答案，可仅入库，暂不能标记已学。'
+export const MISSING_ANSWER = '缺少答案：这道题暂时没有答案，保存、导入和加入学习都不受影响，仅作提示。'
+export const PENDING_TITLE = '没有识别到可靠的题目边界：原始内容已保留为待确认片段，请填写题名、拆分或合并后再导入。'
 
 /** 剪贴板 HTML 转 Markdown（GFM：表格、删除线、任务列表）。 */
 export function htmlToMarkdown(html: string): string {
@@ -46,6 +52,25 @@ export function normalizeTitle(title: string): string {
     .replace(/[\s\u3000]+/g, '')
     .replace(/[。．.,，、；;：:？?！!]+$/g, '')
     .toLowerCase()
+}
+
+/** 标签去重（大小写与全角不敏感），保留第一次出现的写法。 */
+export function uniqueTags(tags: string[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const tag of tags) {
+    const name = tag.normalize('NFKC').replace(/^#+/, '').trim()
+    const key = name.toLowerCase()
+    if (!name || seen.has(key)) continue
+    seen.add(key)
+    result.push(name)
+  }
+  return result
+}
+
+/** 手工输入的标签：逗号、顿号、分号或空白分隔，可留空。 */
+export function parseTagText(text: string): string[] {
+  return uniqueTags(text.split(/[,，、;；\s]+/).map(tag => tag.trim()).filter(Boolean))
 }
 
 function stripWrap(line: string): string {
@@ -81,6 +106,86 @@ function fenceState(lines: string[]): boolean[] {
   return state
 }
 
+/** YAML frontmatter 的 tags（行内数组、逗号分隔或块列表）；正文去掉 frontmatter。 */
+function splitFrontmatter(text: string): { tags: string[]; body: string } {
+  const match = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text)
+  if (!match) return { tags: [], body: text }
+  return { tags: frontmatterTags(match[1]), body: text.slice(match[0].length) }
+}
+
+function frontmatterTags(block: string): string[] {
+  const lines = block.split('\n')
+  const tags: string[] = []
+  for (let index = 0; index < lines.length; index++) {
+    const inline = /^[ \t]*tags?[ \t]*:[ \t]*(.*)$/i.exec(lines[index])
+    if (!inline) continue
+    const value = inline[1].trim()
+    if (value) {
+      const bracket = value.startsWith('[') && value.endsWith(']') ? value.slice(1, -1) : value
+      tags.push(...parseTagText(bracket.replace(/^['"]|['"]$/g, '')))
+      continue
+    }
+    for (let next = index + 1; next < lines.length; next++) {
+      const item = /^[ \t]*-[ \t]*(.+)$/.exec(lines[next])
+      if (!item) break
+      tags.push(item[1].replace(/^['"]|['"]$/g, '').trim())
+    }
+  }
+  return uniqueTags(tags)
+}
+
+/** `[[文件|显示]]` 取显示文字；`[[文件#标题]]` 保留可读文字。 */
+function readableLink(inner: string): string {
+  const separator = inner.indexOf('|')
+  const alias = separator >= 0 ? inner.slice(separator + 1).trim() : ''
+  return alias || inner.trim()
+}
+
+function replaceLinks(segment: string): string {
+  return segment
+    .replace(/!\[\[([^\]\n]+)\]\]/g, (_all, target: string) => `（附件「${target.trim()}」没有随笔记取到内容）`)
+    .replace(/\[\[([^\]\n]+)\]\]/g, (_all, inner: string) => readableLink(inner))
+}
+
+/** 只在行内代码之外做替换，代码里的字面反引号内容保持原样。 */
+function mapOutsideInlineCode(line: string, transform: (segment: string) => string): string {
+  const pattern = /(`+)[\s\S]*?\1/g
+  let result = ''
+  let last = 0
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(line))) {
+    result += transform(line.slice(last, match.index)) + match[0]
+    last = match.index + match[0].length
+  }
+  return result + transform(line.slice(last))
+}
+
+/** Obsidian 双链：去掉链接标记保留可读文字；附件给出明确提示；围栏和行内代码内保持字面内容。 */
+export function readObsidianLinks(text: string): string {
+  const lines = text.split('\n')
+  const inFence = fenceState(lines)
+  return lines.map((line, index) => (inFence[index] ? line : mapOutsideInlineCode(line, replaceLinks))).join('\n')
+}
+
+/** 显式 #标签：忽略代码、纯数字和 URL/双链里的 #。返回去掉标签后的文字和标签列表。 */
+export function extractTags(text: string): { text: string; tags: string[] } {
+  const pattern = /(?<=^|[^\p{L}\p{N}_#/])#([\p{L}\p{N}_/-]+)[ \t]?/gu
+  const lines = text.split('\n')
+  const inFence = fenceState(lines)
+  const tags: string[] = []
+  const cleaned = lines.map((line, index) => {
+    if (inFence[index]) return line
+    return mapOutsideInlineCode(line, segment => segment
+      .replace(pattern, (all: string, name: string) => {
+        if (/^\d+$/.test(name)) return all
+        tags.push(name)
+        return ''
+      })
+      .replace(/[ \t]+$/g, ''))
+  })
+  return { text: cleaned.join('\n'), tags: uniqueTags(tags) }
+}
+
 function finish(title: string, body: string[], warnings: string[]): ParsedQuestion {
   let answer = body.join('\n').replace(/^(?:[ \t]*\n)+/, '').replace(/[ \t\n]+$/, '')
   if (!answer.trim()) warnings.push(MISSING_ANSWER)
@@ -89,6 +194,11 @@ function finish(title: string, body: string[], warnings: string[]): ParsedQuesti
     warnings.push(MISSING_ANSWER)
   }
   return { title: title.trim(), answer, source: '', warnings }
+}
+
+/** 没有可靠边界时保留原文，题名留空等人工确认。 */
+function pending(answer: string): ParsedQuestion {
+  return { title: '', answer: answer.trim(), source: '', warnings: [PENDING_TITLE], pendingTitle: true }
 }
 
 function splitByHeadings(lines: string[], headings: number[], inFence: boolean[]): ParsedQuestion[] {
@@ -110,9 +220,8 @@ function splitByHeadings(lines: string[], headings: number[], inFence: boolean[]
     else preamble.push(line)
   }
   if (open) result.push(finish(open.title, open.body, open.warnings))
-  if (preamble.join('\n').trim() && result[0]) {
-    result[0].warnings.unshift('粘贴内容开头有一段文字不属于任何题，未导入。')
-  }
+  const extra = preamble.join('\n').trim()
+  if (extra) result.unshift(pending(extra))
   return result
 }
 
@@ -140,6 +249,8 @@ function splitByNumbering(lines: string[], inFence: boolean[]): ParsedQuestion[]
     const raw = stripWrap(line)
     const marked = raw.match(MARKED)
     const numbered = raw.match(NUMBERED)
+    // 问答标识只在不是题号行时才当边界，避免「问：」出现在题号后面被重复判断。
+    const asked = marked || numbered ? null : raw.match(ASKED)
     let isBoundary = false
     let title = ''
     let indent = 0
@@ -149,6 +260,10 @@ function splitByNumbering(lines: string[], inFence: boolean[]): ParsedQuestion[]
       indent = indentOf(marked[1])
       number = Number(marked[2])
       title = marked[3].trim() || `第${marked[2]}题`
+      isBoundary = true
+    } else if (asked) {
+      indent = indentOf(line)
+      title = asked[1].trim()
       isBoundary = true
     } else if (numbered) {
       indent = indentOf(numbered[1])
@@ -190,27 +305,35 @@ function splitByNumbering(lines: string[], inFence: boolean[]): ParsedQuestion[]
   if (current) sections.push(current)
 
   const extra = preamble.join('\n').trim()
-  if (!sections.length) {
-    if (!extra) return []
-    const firstIndex = preamble.findIndex(line => line.trim())
-    const title = stripWrap(preamble[firstIndex]).trim()
-    return [finish(title, preamble.slice(firstIndex + 1), [])]
-  }
   const result = sections.map(section => finish(section.title, section.body, section.warnings))
-  if (extra) result[0].warnings.unshift('粘贴内容开头有一段文字不属于任何题，未导入。')
+  // 开头不属于任何题的原文不丢弃，也不猜题名：留成待确认片段。
+  if (extra) result.unshift(pending(extra))
   return result
 }
 
-/** 解析 Markdown 或纯文本（标题行、外层编号、第 N 题）。 */
+/** 把标签挂到题目上：frontmatter 的 tags 归这段笔记的所有题，题目里的显式 #标签归该题。 */
+function applyTags(item: ParsedQuestion, noteTags: string[]): ParsedQuestion {
+  const title = extractTags(item.title)
+  const answer = extractTags(item.answer)
+  return {
+    ...item,
+    title: title.text.trim(),
+    answer: answer.text,
+    tags: uniqueTags([...noteTags, ...title.tags, ...answer.tags]),
+  }
+}
+
+/** 解析 Markdown 或纯文本（标题行、问答标识、外层编号、第 N 题）。 */
 export function parseMarkdown(text: string): ParsedQuestion[] {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  const { tags: noteTags, body } = splitFrontmatter(text.replace(/\r\n?/g, '\n'))
+  const lines = readObsidianLinks(body).split('\n')
   const inFence = fenceState(lines)
   const headings: number[] = []
   lines.forEach((line, index) => {
     if (!inFence[index] && HEADING.test(line)) headings.push(index)
   })
-  if (headings.length) return splitByHeadings(lines, headings, inFence)
-  return splitByNumbering(lines, inFence)
+  const items = headings.length ? splitByHeadings(lines, headings, inFence) : splitByNumbering(lines, inFence)
+  return items.map(item => applyTags(item, noteTags))
 }
 
 /** 标准 clipboard payload：text/html 优先，text/plain 回退。 */
@@ -236,14 +359,16 @@ export function parsePaste(input: { html?: string | null; text?: string | null }
   return { usedHtml: false, items: [], warnings: [...warnings, '剪贴板里没有可导入的文字。'] }
 }
 
-/** 合并相邻题：保留上一题标题，答案按顺序拼接。 */
+/** 合并相邻题：保留上一题标题，答案按顺序拼接，标签取并集。 */
 export function mergeParsed(first: ParsedQuestion, rest: ParsedQuestion[]): ParsedQuestion {
   const parts = [first.answer, ...rest.map(item => item.answer)].filter(part => part.trim())
   return {
     title: first.title,
     answer: parts.join('\n\n'),
     source: first.source,
+    tags: uniqueTags([...(first.tags ?? []), ...rest.flatMap(item => item.tags ?? [])]),
     warnings: first.warnings.filter(warning => warning !== MISSING_ANSWER),
+    pendingTitle: first.pendingTitle,
   }
 }
 
@@ -256,8 +381,9 @@ export function splitParsed(item: ParsedQuestion, offset: number): [ParsedQuesti
   const tailLines = tail.split('\n')
   const title = stripWrap(tailLines[0]).replace(/^[\s>*#-]+/, '').trim() || '（未命名题目）'
   const answer = tailLines.slice(1).join('\n').replace(/^(?:[ \t]*\n)+/, '')
+  const tags = uniqueTags(item.tags ?? [])
   return [
-    { title: item.title, answer: head, source: item.source, warnings: [] },
-    { title, answer, source: item.source, warnings: answer.trim() ? [] : [MISSING_ANSWER] },
+    { title: item.title, answer: head, source: item.source, warnings: [], tags, pendingTitle: item.pendingTitle },
+    { title, answer, source: item.source, warnings: answer.trim() ? [] : [MISSING_ANSWER], tags },
   ]
 }

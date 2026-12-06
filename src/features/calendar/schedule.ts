@@ -1,10 +1,11 @@
-// 日程子模块的纯逻辑：视图默认值、角色筛选、时间窗、表单校验、RPC 负载。
-// 只描述界面行为，权限与版本由服务端 RPC 校验。
+// 时间记录子模块的纯逻辑：视图默认值、成员筛选、时间窗、表单校验、RPC 负载。
+// 每条记录只归一位成员，ends_at 为空表示进行中；权限、版本与「每人最多一条进行中」由服务端 RPC 校验。
 import { DateTime } from 'luxon'
 import type { RpcArgs, Schedule } from '../../lib/types'
 
 export const TIME_ZONE = 'Asia/Shanghai'
-
+/** 进行中的记录没有结束时间，日历上先按一个可见的最小块渲染。 */
+export const RUNNING_BLOCK_MINUTES = 15
 
 export interface RoleLike {
   id: string
@@ -12,34 +13,36 @@ export interface RoleLike {
   color?: string
 }
 
-export type Filter = 'mine' | 'partner' | 'both'
+/** 'all' 表示全体成员（默认），否则是某位成员的 id。 */
+export const ALL_MEMBERS = 'all'
+export type Filter = string
 
 export interface ScheduleForm {
   id: string | null
   title: string
   start: string
+  /** 空串表示进行中，之后用「结束记录」补结束时间。 */
   end: string
-  participants: string[]
+  member_id: string
   version: number | null
 }
 
 export type SchedulePayload = RpcArgs<'space_save_schedule'>
 
-export const FILTER_LABELS: Record<Filter, string> = { mine: '我', partner: '搭档', both: '两人' }
-export const FILTER_OPTIONS: Filter[] = ['mine', 'partner', 'both']
-
 export function filterStorageKey(spaceId: string): string {
   return `duo-study:calendar-filter:${spaceId}`
 }
 
-export function readFilter(spaceId: string, storage?: Storage | null): Filter {
+/** 默认全体成员；旧版本的「我/搭档/两人」取值或已不在空间里的成员一律退回全体。 */
+export function readFilter(spaceId: string, memberIds: string[], storage?: Storage | null): Filter {
   try {
     const raw = (storage ?? globalThis.localStorage)?.getItem(filterStorageKey(spaceId))
-    if (raw === 'mine' || raw === 'partner' || raw === 'both') return raw
+    if (raw === ALL_MEMBERS) return ALL_MEMBERS
+    if (raw && memberIds.includes(raw)) return raw
   } catch {
     // 隐私模式下 localStorage 不可用，退回默认筛选。
   }
-  return 'mine'
+  return ALL_MEMBERS
 }
 
 export function writeFilter(spaceId: string, filter: Filter, storage?: Storage | null): void {
@@ -50,53 +53,72 @@ export function writeFilter(spaceId: string, filter: Filter, storage?: Storage |
   }
 }
 
-/** 手机默认日视图，桌面默认周视图。 */
-export function defaultView(viewportWidth: number): 'timeGridDay' | 'timeGridWeek' {
-  return viewportWidth <= 760 ? 'timeGridDay' : 'timeGridWeek'
+/** 所有设备默认整周；刻度和成员列布局由后续前端设计处理。 */
+export function defaultView(_viewportWidth: number): 'timeGridWeek' {
+  return 'timeGridWeek'
 }
 
 export function isMobile(viewportWidth: number): boolean {
   return viewportWidth <= 760
 }
 
-export function partnerOf(members: RoleLike[], roleId: string): RoleLike | null {
-  return members.find(member => member.id !== roleId) ?? null
+/** 默认显示全体成员；选某位成员时只看这位成员的记录（各成员时间可重叠）。 */
+export function visibleSchedules(schedules: Schedule[], filter: Filter): Schedule[] {
+  if (!filter || filter === ALL_MEMBERS) return schedules.slice()
+  return schedules.filter(item => item.member_id === filter)
 }
 
-/** 「两人」显示双方全部安排（含共同），不是只显示共同安排。 */
-export function visibleSchedules(schedules: Schedule[], filter: Filter, roleId: string, partnerId: string | null): Schedule[] {
-  if (filter === 'both') return schedules.slice()
-  const target = filter === 'mine' ? roleId : partnerId
-  if (!target) return filter === 'mine' ? schedules.filter(item => item.participant_ids.includes(roleId)) : []
-  return schedules.filter(item => item.participant_ids.includes(target))
+/** 文字标签写归属成员昵称，不只靠颜色区分。 */
+export function memberLabel(memberId: string, members: RoleLike[]): string {
+  return members.find(member => member.id === memberId)?.nickname ?? '未指定成员'
 }
 
-/** 文字标签：共同安排写「两人」，个人安排写真实角色昵称。 */
-export function participantLabel(participantIds: string[], members: RoleLike[]): string {
-  const names = members.filter(member => participantIds.includes(member.id)).map(member => member.nickname)
-  if (names.length >= 2) return '两人'
-  if (names.length === 1) return names[0]
-  return '未指定角色'
+/** 空间内任意角色都能代记、编辑、删除任一成员的记录；服务端按空间边界校验。 */
+export function canEdit(roleId: string): boolean {
+  return Boolean(roleId)
 }
 
-/** 个人安排只有参与角色可改；共同安排双方都可改。服务端同样校验。 */
-export function canEdit(schedule: Schedule, roleId: string): boolean {
-  return schedule.participant_ids.includes(roleId)
+export function isRunning(schedule: Schedule): boolean {
+  return schedule.ends_at === null
 }
 
-export function formatRange(startsAt: string, endsAt: string): string {
+/** 进行中的记录按最小块渲染，保证先开始就能在日历上看到。 */
+export function eventEndsAt(schedule: Schedule): string {
+  if (schedule.ends_at) return schedule.ends_at
+  const start = DateTime.fromISO(schedule.starts_at, { zone: TIME_ZONE }).setZone(TIME_ZONE)
+  if (!start.isValid) return schedule.starts_at
+  return start.plus({ minutes: RUNNING_BLOCK_MINUTES }).toISO() ?? schedule.starts_at
+}
+
+export function formatRange(startsAt: string, endsAt: string | null): string {
   const start = DateTime.fromISO(startsAt, { zone: TIME_ZONE }).setZone(TIME_ZONE).setLocale('zh-CN')
-  const end = DateTime.fromISO(endsAt, { zone: TIME_ZONE }).setZone(TIME_ZONE).setLocale('zh-CN')
-  if (!start.isValid || !end.isValid) return ''
+  if (!start.isValid) return ''
   const head = start.toFormat('M月d日（ccc）HH:mm')
+  if (!endsAt) return `${head}–进行中`
+  const end = DateTime.fromISO(endsAt, { zone: TIME_ZONE }).setZone(TIME_ZONE).setLocale('zh-CN')
+  if (!end.isValid) return `${head}–进行中`
   return start.hasSame(end, 'day')
     ? `${head}–${end.toFormat('HH:mm')}`
     : `${head}–${end.toFormat('M月d日（ccc）HH:mm')}`
 }
 
-/** 日历事件文字：标题 + 参与角色 + 时间，不只靠颜色区分。 */
+/** 只由真实起止计算，不另存可漂移的时长字段。 */
+export function durationLabel(startsAt: string, endsAt: string | null): string {
+  if (!endsAt) return ''
+  const start = DateTime.fromISO(startsAt, { zone: TIME_ZONE })
+  const end = DateTime.fromISO(endsAt, { zone: TIME_ZONE })
+  if (!start.isValid || !end.isValid) return ''
+  const seconds = Math.round((end.toMillis() - start.toMillis()) / 1000)
+  if (seconds <= 0) return ''
+  if (seconds < 60) return `${seconds} 秒`
+  return seconds % 60 === 0 ? `${seconds / 60} 分钟` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
+}
+
+/** 日历事件文字：标题（可空）+ 归属成员 + 时间，不只靠颜色区分。 */
 export function eventLabel(schedule: Schedule, members: RoleLike[]): string {
-  return `${schedule.title} · ${participantLabel(schedule.participant_ids, members)} · ${formatRange(schedule.starts_at, schedule.ends_at)}`
+  const title = schedule.title.trim() || '未命名记录'
+  const duration = durationLabel(schedule.starts_at, schedule.ends_at)
+  return `${title} · ${memberLabel(schedule.member_id, members)} · ${formatRange(schedule.starts_at, schedule.ends_at)}${duration ? ` · ${duration}` : ''}`
 }
 
 function toInput(iso: string): string {
@@ -104,67 +126,76 @@ function toInput(iso: string): string {
   return value.isValid ? value.toFormat("yyyy-LL-dd'T'HH:mm") : ''
 }
 
+function dateInput(date: Date): string {
+  const value = DateTime.fromJSDate(date, { zone: TIME_ZONE }).setZone(TIME_ZONE).set({ second: 0, millisecond: 0 })
+  return value.toFormat("yyyy-LL-dd'T'HH:mm")
+}
+
 export function toForm(schedule: Schedule): ScheduleForm {
   return {
     id: schedule.id,
     title: schedule.title,
     start: toInput(schedule.starts_at),
-    end: toInput(schedule.ends_at),
-    participants: schedule.participant_ids.slice(),
+    end: schedule.ends_at ? toInput(schedule.ends_at) : '',
+    member_id: schedule.member_id,
     version: schedule.version,
   }
 }
 
-export function blankForm(date: Date, roleId: string, minuteStep = 30): ScheduleForm {
-  const base = DateTime.fromJSDate(date, { zone: TIME_ZONE }).setZone(TIME_ZONE).set({ second: 0, millisecond: 0 })
-  const rounded = Math.ceil(base.minute / minuteStep) * minuteStep
-  const start = rounded >= 60 ? base.startOf('hour').plus({ hours: 1 }) : base.set({ minute: rounded })
-  return {
-    id: null,
-    title: '',
-    start: start.toFormat("yyyy-LL-dd'T'HH:mm"),
-    end: start.plus({ minutes: minuteStep }).toFormat("yyyy-LL-dd'T'HH:mm"),
-    participants: [roleId],
-    version: null,
-  }
+/** 拖选一段范围：标题可空，起止用拖出来的完整范围（不按整点/半点取整）。 */
+export function rangeForm(start: Date, end: Date, memberId: string): ScheduleForm {
+  return { id: null, title: '', start: dateInput(start), end: dateInput(end), member_id: memberId, version: null }
 }
 
-/** 表单校验：本地先拦明显错误，服务端仍会复核权限和版本。 */
-export function validateForm(form: ScheduleForm, roleId: string, isNew: boolean): string {
-  if (!form.title.trim()) return '请填写日程标题。'
+/** 「开始记录」：标题可空、结束留空，先立即保存，刷新后仍能看到进行中。 */
+export function startForm(date: Date, memberId: string): ScheduleForm {
+  return { id: null, title: '', start: dateInput(date), end: '', member_id: memberId, version: null }
+}
+
+/** 「结束记录」：更新同一条记录的结束时间，不动开始时间。 */
+export function finishForm(schedule: Schedule, date: Date): ScheduleForm {
+  return { ...toForm(schedule), end: dateInput(date) }
+}
+
+/** 表单校验：本地先拦明显错误，服务端仍会复核权限、版本与进行中唯一性。 */
+export function validateForm(form: ScheduleForm): string {
+  if (!form.member_id) return '请选择归属成员。'
+  if (!form.start) return '请填写有效的开始时间。'
   const start = DateTime.fromISO(form.start, { zone: TIME_ZONE })
-  const end = DateTime.fromISO(form.end, { zone: TIME_ZONE })
-  if (!start.isValid || !end.isValid) return '请填写有效的开始和结束时间。'
-  if (end.toMillis() <= start.toMillis()) return '结束时间必须晚于开始时间。'
-  if (!form.participants.length) return '请至少选择一个参与角色。'
-  if (isNew && !form.participants.includes(roleId)) return '新建日程的参与角色必须包含当前角色。'
+  if (!start.isValid) return '请填写有效的开始时间。'
+  if (form.title.trim().length > 200) return '标题最多 200 字。'
+  if (form.end) {
+    const end = DateTime.fromISO(form.end, { zone: TIME_ZONE })
+    if (!end.isValid) return '请填写有效的结束时间。'
+    if (end.toMillis() <= start.toMillis()) return '结束时间必须晚于开始时间。'
+  }
   return ''
 }
 
 export function toPayload(spaceId: string, roleId: string, form: ScheduleForm, requestId: string): SchedulePayload {
   const start = DateTime.fromISO(form.start, { zone: TIME_ZONE })
-  const end = DateTime.fromISO(form.end, { zone: TIME_ZONE })
+  const end = form.end ? DateTime.fromISO(form.end, { zone: TIME_ZONE }) : null
   return {
     p_space: spaceId,
     p_role: roleId,
     p_id: form.id ?? requestId,
     p_title: form.title.trim(),
     p_start: start.toISO({ suppressMilliseconds: true, includeOffset: true }) ?? '',
-    p_end: end.toISO({ suppressMilliseconds: true, includeOffset: true }) ?? '',
-    p_participants: form.participants.slice(),
+    p_end: end ? end.toISO({ suppressMilliseconds: true, includeOffset: true }) ?? null : null,
+    p_member: form.member_id,
     p_expected_version: form.version,
     p_request_id: requestId,
   }
 }
 
 /** 拖动/拉伸后的时间直接复用同一保存入口，版本检查失败就恢复原位。 */
-export function dragForm(schedule: Schedule, startsAt: string, endsAt: string): ScheduleForm {
+export function dragForm(schedule: Schedule, startsAt: string, endsAt: string | null): ScheduleForm {
   return {
     id: schedule.id,
     title: schedule.title,
     start: toInput(startsAt),
-    end: toInput(endsAt),
-    participants: schedule.participant_ids.slice(),
+    end: endsAt ? toInput(endsAt) : '',
+    member_id: schedule.member_id,
     version: schedule.version,
   }
 }
@@ -193,7 +224,7 @@ export interface CalendarEvent {
   start: string
   end: string
   editable: boolean
-  extendedProps: { label: string; participant_ids: string[] }
+  extendedProps: { label: string; member_id: string; running: boolean }
 }
 
 export function toEvents(schedules: Schedule[], members: RoleLike[], roleId: string): CalendarEvent[] {
@@ -201,11 +232,12 @@ export function toEvents(schedules: Schedule[], members: RoleLike[], roleId: str
     id: schedule.id,
     title: eventLabel(schedule, members),
     start: schedule.starts_at,
-    end: schedule.ends_at,
-    editable: canEdit(schedule, roleId),
+    end: eventEndsAt(schedule),
+    editable: canEdit(roleId),
     extendedProps: {
-      label: participantLabel(schedule.participant_ids, members),
-      participant_ids: schedule.participant_ids.slice(),
+      label: memberLabel(schedule.member_id, members),
+      member_id: schedule.member_id,
+      running: isRunning(schedule),
     },
   }))
 }

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import App from '../src/App.vue'
-import { memberA, memberB, space } from './helpers'
+import { memberA, memberB, memberC, space } from './helpers'
 
 const api = vi.hoisted(() => ({ rpc: vi.fn(), getSession: vi.fn(), anonymous: vi.fn() }))
 vi.mock('../src/lib/supabase', () => ({
@@ -50,4 +50,15 @@ it('无链接或历史空间时不创建匿名用户', async () => {
   const w = app(); await flushPromises()
   expect(api.anonymous).not.toHaveBeenCalled()
   expect(w.text()).toContain('请使用私密空间链接打开')
+})
+
+it('三成员空间能进入并选择第三成员，重启恢复该选择', async () => {
+  api.rpc.mockResolvedValue({ ...space, members: [memberA, memberB, memberC] })
+  const w = app(); await flushPromises()
+  expect(w.findAll('.role-picker button')).toHaveLength(3)
+  await w.findAll('.role-picker button').find(button => button.text() === memberC.nickname)!.trigger('click')
+  expect(w.get('.chosen').text()).toBe(memberC.nickname)
+  w.unmount(); wrappers.splice(wrappers.indexOf(w), 1)
+  const again = app(); await flushPromises()
+  expect(again.get('.chosen').text()).toBe(memberC.nickname)
 })

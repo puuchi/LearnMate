@@ -6,7 +6,8 @@ describe('统一题单', () => {
   it('稍后再练、巩固、逾期、到期、新学顺序', () => {
     const items = [item('new', { reason: 'new' }), item('due'), item('overdue', { reason: 'overdue' }), item('reinforce', { reinforcement: true }), item('again', { reason: 'again' })]
     expect(orderedItems(items).map(i => i.question_id)).toEqual(['again', 'reinforce', 'overdue', 'due', 'new'])
-    expect(makeQueue(items, false, 'new')).toEqual(['new', 'again', 'reinforce', 'overdue', 'due'])
+    expect(makeQueue(items, false, 'new')).toEqual(['new', 'reinforce', 'overdue', 'due'])
+    expect(makeQueue(items, true, undefined, ['again'])).toEqual(['again'])
   })
   it('随机只改变顺序，一轮无重复且排除完成题', () => {
     expect(makeQueue([item('a'), item('b'), item('c'), item('done', { pending: false, can_start: false })], true, undefined, undefined, () => 0)).toEqual(['b', 'c', 'a'])

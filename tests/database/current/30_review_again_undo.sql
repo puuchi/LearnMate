@@ -12,11 +12,12 @@ select tests.use_today('2026-12-05');
 select tests.eq(tests.review(:'S',:'A',:'Q','mastered')->>'due_date','2026-12-07','正常成功进第2档');
 select public.space_again(:'S',:'A',:'Q',true,'2026-12-05',tests.progress_version(:'A',:'Q'),gen_random_uuid());
 select tests.eq(tests.item(:'S',:'A',:'A',:'Q','due_date'),'2026-12-07','点击稍后再练不改排期');
-select tests.eq(tests.pending(:'S',:'A',:'A'),'1','稍后再练进入同一题单');
+select tests.eq(tests.pending(:'S',:'A',:'A'),'0','留待再问退出普通随机待做');
+select tests.eq(tests.item(:'S',:'A',:'A',:'Q','can_start'),'true','留待再问题仍可专门选取');
 select tests.eq(tests.review(:'S',:'A',:'Q','unmastered')->>'due_date','2026-12-06','当天失败次日巩固');
 select tests.eq(tests.item(:'S',:'A',:'A',:'Q','stage'),'1','一天最多退一档');
 select public.space_again(:'S',:'A',:'Q',true,'2026-12-05',tests.progress_version(:'A',:'Q'),gen_random_uuid());
-select tests.eq(tests.review(:'S',:'A',:'Q','mastered')->>'due_date','2026-12-06','再答对不能覆盖当天失败');
+select tests.eq(tests.review(:'S',:'A',:'Q','mastered')->>'due_date','2026-12-07','最后掌握覆盖中间失败，从当天起点升档');
 select id as last_id from public.review_records where learner_id=:'A' and question_id=:'Q' and undone_at is null order by seq desc limit 1 \gset
 select public.space_undo(:'S',:'A',:'last_id',tests.progress_version(:'A',:'Q'),gen_random_uuid());
 select tests.eq(tests.item(:'S',:'A',:'A',:'Q','reinforcement'),'true','撤销成功评价后失败仍有效');
@@ -24,7 +25,7 @@ select id as fail_id from public.review_records where learner_id=:'A' and questi
 select public.space_undo(:'S',:'A',:'fail_id',tests.progress_version(:'A',:'Q'),gen_random_uuid());
 select tests.eq(tests.item(:'S',:'A',:'A',:'Q','due_date'),'2026-12-07','撤销失败恢复先前成功排期');
 select tests.eq(tests.item(:'S',:'A',:'A',:'Q','stage'),'2','同日成功最多升一档');
-select tests.eq(tests.pending(:'S',:'A',:'A'),'1','撤销恢复再练资格');
+select tests.eq(tests.item(:'S',:'A',:'A',:'Q','reason'),'again','撤销恢复再问资格，但不混入普通随机');
 -- 独立取消后重新标记，撤销旧评价不得覆盖。
 select public.space_again(:'S',:'A',:'Q',false,'2026-12-05',tests.progress_version(:'A',:'Q'),gen_random_uuid());
 select public.space_again(:'S',:'A',:'Q',true,'2026-12-05',tests.progress_version(:'A',:'Q'),gen_random_uuid());

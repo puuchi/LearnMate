@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:db": "node scripts/test-database.mjs",
     "test:contract": "node scripts/test-rpc-contract.mjs",
+    "test:upgrade": "node scripts/test-upgrade.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",
     "verify": "npm run check:architecture && npm test && npm run build",
     "test:e2e": "playwright test",

@@ -29,8 +29,8 @@ export const LAST_SUCCESS_FILE = 'duo-study-backup-last-success.txt';
 export const DEFAULT_KEEP = 7;
 export const DEFAULT_DOCKER_IMAGE = 'postgres:17-alpine';
 
-// 公开 schema 下的 9 张业务表里排除 space_sessions（会话授权依赖 auth.users，
-// 恢复后由私密链接重新授权）。以 docs/core-contract.md 的实际清单为准。
+// 业务表清单包含正式学习、试答、标签与单成员时间记录；不备份会话授权。
+// 恢复后由私密链接重新授权。此清单是备份范围的可执行权威。
 export const BUSINESS_TABLES = Object.freeze([
   'spaces',
   'members',
@@ -40,6 +40,9 @@ export const BUSINESS_TABLES = Object.freeze([
   'review_records',
   'schedules',
   'import_batches',
+  'trial_states',
+  'tags',
+  'question_tags',
 ]);
 
 // 永不进入备份的表（会话授权 / Supabase 托管 schema）。

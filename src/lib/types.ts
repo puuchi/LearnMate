@@ -22,6 +22,9 @@ function nullable<T>(schema: Schema<T>): Schema<T | null> {
 function optional<T>(schema: Schema<T>): Schema<T | undefined> {
   return { parse: (v, p) => v === undefined ? undefined : schema.parse(v, p) }
 }
+function defaulted<T>(schema: Schema<T>, fallback: T): Schema<T> {
+  return { parse: (v, p) => schema.parse(v === undefined ? fallback : v, p) }
+}
 function array<T>(schema: Schema<T>): Schema<T[]> {
   return { parse(v, p) { if (!Array.isArray(v)) throw new ContractError(p); return v.map((item, i) => schema.parse(item, `${p}[${i}]`)) } }
 }
@@ -39,22 +42,24 @@ function oneOf<const T extends readonly string[]>(values: T): Schema<T[number]> 
 }
 const member = object({ id: text, space_id: text, nickname: text, color: text })
 const space = object({ id: text, title: text, members: array(member) })
+const learningState = object({ role_id: text, stage: integer, reinforcement: boolean, due_date: text, version: integer })
 const question = object({ id: text, space_id: text, title: text, answer_markdown: text,
-  source: nullable(text), version: integer, uploaded_by: array(text) })
+  source: nullable(text), version: integer, uploaded_by: array(text),
+  tags: defaulted(array(text), []), learning_states: defaulted(array(learningState), []) })
 const todayItem = object({ question_id: text, title: text, answer_markdown: text, source: nullable(text),
   question_version: integer, version: integer, first_learned_on: nullable(text), due_date: nullable(text),
   stage: integer, reinforcement: boolean, practice_again_on: nullable(text), learned: boolean,
-  pending: boolean, can_start: boolean, completed_today: boolean,
+  pending: boolean, can_start: boolean, completed_today: boolean, is_trial: defaulted(boolean, false), tags: defaulted(array(text), []),
   reason: oneOf(['new', 'due', 'overdue', 'again', 'unlearned', 'completed']),
   uploaded_by: array(text), latest_record_id: nullable(text) })
-const today = object({ business_date: text, role_id: text, source_id: text, items: array(todayItem),
+const today = object({ business_date: text, role_id: text, source_id: nullable(text), items: array(todayItem),
   last_review: nullable(object({ record_id: text, question_id: text, version: integer })) })
-const schedule = object({ id: text, title: text, starts_at: text, ends_at: text,
-  participant_ids: array(text), created_by: text, version: integer })
+const schedule = object({ id: text, title: text, starts_at: text, ends_at: nullable(text),
+  member_id: text, created_by: text, version: integer, legacy_schedule_id: defaulted(nullable(text), null) })
 const rating = oneOf(['mastered', 'unmastered'])
-const reviewReceipt = object({ record_id: text, due_date: text, version: integer })
+const reviewReceipt = object({ record_id: text, due_date: nullable(text), version: integer, is_trial: defaulted(boolean, false) })
 const importItem = object({ id: text, title: text, answer_markdown: text, source: nullable(text),
-  action: oneOf(['create', 'reuse', 'update']), expected_version: nullable(integer), allow_duplicate: optional(boolean) })
+  action: oneOf(['create', 'reuse', 'update']), expected_version: nullable(integer), allow_duplicate: optional(boolean), tags: optional(array(text)) })
 const roleArgs = { p_space: text, p_role: text }
 const writeArgs = { ...roleArgs, p_request_id: text }
 const versionArgs = { ...writeArgs, p_expected_version: integer }
@@ -62,19 +67,20 @@ const versionArgs = { ...writeArgs, p_expected_version: integer }
 export const rpcContracts = {
   space_open: { args: object({ p_key: text }), result: space },
   space_context: { args: object({ p_space: text }), result: space },
-  space_today: { args: object({ ...roleArgs, p_source: text }), result: today },
-  space_submit: { args: object({ ...versionArgs, p_question: text, p_rating: rating, p_seen_date: text, p_question_version: integer }), result: reviewReceipt },
-  space_again: { args: object({ ...versionArgs, p_question: text, p_waiting: boolean, p_seen_date: text }), result: object({ version: integer }) },
-  space_undo: { args: object({ ...versionArgs, p_record_id: text }), result: object({ due_date: text, version: integer }) },
+  space_today: { args: object({ ...roleArgs, p_source: optional(nullable(text)), p_tag: optional(nullable(text)), p_scope: optional(oneOf(['learning', 'trial'])) }), result: today },
+  space_submit: { args: object({ ...versionArgs, p_question: text, p_rating: rating, p_seen_date: text, p_question_version: integer, p_trial: optional(boolean), p_again: optional(boolean) }), result: reviewReceipt },
+  space_again: { args: object({ ...versionArgs, p_question: text, p_waiting: boolean, p_seen_date: text, p_trial: optional(boolean) }), result: object({ version: integer }) },
+  space_undo: { args: object({ ...versionArgs, p_record_id: text }), result: object({ due_date: nullable(text), version: integer }) },
   space_library: { args: object({ p_space: text, p_source: nullable(text) }), result: array(question) },
+  space_tags: { args: object({ p_space: text }), result: array(text) },
   space_save_question: { args: object({ p_space: text, p_uploader: text, p_id: text, p_title: text,
-    p_answer: text, p_source: nullable(text), p_expected_version: nullable(integer), p_request_id: text }), result: question },
+    p_answer: text, p_source: nullable(text), p_expected_version: nullable(integer), p_request_id: text, p_tags: optional(array(text)) }), result: question },
   space_mark_learned: { args: object({ ...writeArgs, p_question_ids: array(text) }), result: object({ count: integer }) },
   space_confirm_import: { args: object({ p_space: text, p_uploader: text, p_batch_id: text,
     p_items: array(importItem), p_learners: array(text) }), result: object({ count: integer, learned_count: integer }) },
   space_schedules: { args: object({ p_space: text, p_start: text, p_end: text }), result: array(schedule) },
-  space_save_schedule: { args: object({ ...writeArgs, p_id: text, p_title: text, p_start: text, p_end: text,
-    p_participants: array(text), p_expected_version: nullable(integer) }), result: schedule },
+  space_save_schedule: { args: object({ ...writeArgs, p_id: text, p_title: text, p_start: text, p_end: nullable(text),
+    p_member: text, p_expected_version: nullable(integer) }), result: schedule },
   space_delete_schedule: { args: object({ ...versionArgs, p_id: text }), result: object({ deleted: scalar((v): v is true => v === true) }) },
 } as const
 
@@ -84,6 +90,7 @@ export type RpcResult<K extends RpcName> = Infer<(typeof rpcContracts)[K]['resul
 export type Member = Infer<typeof member>
 export type Space = Infer<typeof space>
 export type Question = Infer<typeof question>
+export type LearningState = Infer<typeof learningState>
 export type TodayItem = Infer<typeof todayItem>
 export type Today = Infer<typeof today>
 export type Schedule = Infer<typeof schedule>

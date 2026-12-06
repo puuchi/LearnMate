@@ -218,6 +218,7 @@ const ID = {
   question: 'bbbbbbbb-1111-4111-8111-111111111111',
   batch: 'cccccccc-1111-4111-8111-111111111111',
   schedule: 'dddddddd-1111-4111-8111-111111111111',
+  scheduleRunning: 'dddddddd-1111-4111-8111-111111111112',
   record: 'eeeeeeee-1111-4111-8111-111111111111',
   requestA: 'ffffffff-1111-4111-8111-111111111111',
 };
@@ -286,8 +287,8 @@ async function seedNewArchitecture(container) {
     title: ['title'],
     startsAt: ['starts_at', 'start_at'],
     endsAt: ['ends_at', 'end_at'],
-    participants: ['participant_ids', 'participants'],
-    createdBy: ['created_by', 'member_id'],
+    member: ['member_id'],
+    createdBy: ['created_by'],
   });
   cols.batches = resolveColumns(container, 'import_batches', {
     space: ['space_id'],
@@ -363,7 +364,17 @@ async function seedNewArchitecture(container) {
     [cols.schedules.columns.title]: '一起复习数据库',
     [cols.schedules.columns.startsAt]: `${TODAY}T11:00:00+00:00`,
     [cols.schedules.columns.endsAt]: `${TODAY}T12:00:00+00:00`,
-    [cols.schedules.columns.participants]: [ID.roleA, ID.roleB],
+    [cols.schedules.columns.member]: ID.roleA,
+    [cols.schedules.columns.createdBy]: ID.roleA,
+  });
+  // 进行中的时间记录 ends_at 为空，恢复后必须仍然是空（新契约的核心列）。
+  insertRow(container, 'schedules', {
+    [cols.schedules.columns.id]: ID.scheduleRunning,
+    [cols.schedules.columns.space]: ID.space,
+    [cols.schedules.columns.title]: '',
+    [cols.schedules.columns.startsAt]: `${TODAY}T13:00:00+00:00`,
+    [cols.schedules.columns.endsAt]: null,
+    [cols.schedules.columns.member]: ID.roleB,
     [cols.schedules.columns.createdBy]: ID.roleA,
   });
   insertRow(container, 'import_batches', {
@@ -526,8 +537,14 @@ async function main() {
       TARGET_CONTAINER,
     );
     check(
-      '共同日程参与两人保留',
-      `select count(*) from public.schedules where ${seeded.cols.schedules.columns.title} = '一起复习数据库' and cardinality(${seeded.cols.schedules.columns.participants}) = 2;`,
+      '成员时间记录（归属成员）保留',
+      `select count(*) from public.schedules where ${seeded.cols.schedules.columns.title} = '一起复习数据库' and ${seeded.cols.schedules.columns.member} = '${ID.roleA}';`,
+      '1',
+      TARGET_CONTAINER,
+    );
+    check(
+      '进行中的时间记录恢复后仍无结束时间',
+      `select count(*) from public.schedules where ${seeded.cols.schedules.columns.id} = '${ID.scheduleRunning}' and ${seeded.cols.schedules.columns.endsAt} is null;`,
       '1',
       TARGET_CONTAINER,
     );

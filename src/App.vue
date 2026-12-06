@@ -37,7 +37,7 @@ async function connect() {
     }
     const result = key ? await rpc('space_open', { p_key: key }) : await rpc('space_context', { p_space: savedSpace })
     if (!alive || current !== revision) return
-    if (result.members.length !== 2) throw new Error('空间须配置两个角色。')
+    if (!result.members.length) throw new Error('空间尚未配置成员。')
     space.value = result
     remember('duo.space', result.id)
     const savedRole = stored(`duo.role.${result.id}`)
