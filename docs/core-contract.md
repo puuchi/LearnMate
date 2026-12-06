@@ -1,60 +1,67 @@
 # 当前接口与架构合约
 
-本文记录已实现的接口。后续接口演进以[当前产品规则](../双人学习-首版设计与实施计划.md)为准；本文中的双角色、来源筛选和日程必填参数描述现状。
+本文件解释已实现接口；产品目标以[当前产品规则](../双人学习-首版设计与实施计划.md)为准。字段和类型的可执行权威是 `src/lib/types.ts` 的 `rpcContracts`，不在页面重复定义。SQL 是权限、业务日期、排期与事务的权威。
 
-## 边界
+## 边界与状态
 
-- 单仓库、Vue 3/TS/Vite 静态前端、一个 Supabase Free 项目、Cloudflare Pages 免费域名。
-- 不辨认持机人。浏览器使用 Supabase 自动匿名会话（无注册/密码界面）换取受限空间访问。私密链接片段 `#space=<高熵密钥>` 由维护端创建，数据库仅存 hash；持有链接可以操作该空间两个角色，不能访问别的空间。密钥禁止编译进前端或提交仓库。
-- 角色选择保存在本设备，以空间 ID 为键；切换重新取题并清理旧队列，不同步其他设备选择。评价参数冻结于打开的卡片上下文。
-- 上传关系是 role + question 多对多；进度是 role + question 唯一；浏览不创建进度，显式标记学过或实际提交首次评价才创建。
-- 默认自己的来源与待复习题。可切搭档来源，挑一题或多选后随机；来源筛选不改变答题角色。仅入库未练题不计入今日待做，但可以在选题中主动练习。
-- 同一题单和题卡。「稍后再练」当天有效，标记不改排期；完成后可再标记；再次评价仍从当日起点重算，失败优先且每天最多升降一档。
-- 所有写入校验空间访问、角色/题目同空间、版本、服务端上海日期，请求 ID 和完整内容一致性。事务锁定角色+题目。无模拟保存。
+- 一个空间包含可变数量成员；姓名和唯一搭档不参与业务判断。私密链接换取匿名会话的空间授权，角色只是本设备操作上下文，不证明实际持机人身份。
+- 客户端只有公开配置，不能直接写业务表；受控 RPC 检查空间及成员/题目归属。管理员密钥只在维护环境。
+- `question_uploads` 表示内容来源；`learning_progress` 的存在表示正式学习关系，同时保存个人档位与到期日；`trial_states` 只保存未加入题的试答版本/当天再问，不生成到期日。
+- 新增题/确认导入默认为上传者建立当天学习进度，答案可空。修改已有题不增加上传者或学习关系。显式加入任何空间题，重复加入不重置进度，先前试答不追溯计算。
+- 正式题单按成员学习关系汇总，不要求切上传来源才能找回加入的题。上传人、标签只是筛选条件。已答保留；当天再问项目不在普通随机池，可专门选取或与未答混选。
+- 评价时的 `p_again` 与评价同事务；单独设置/取消标记不影响长期排期。上海午夜标记失效，不取消真正到期的待做题。
+- 所有写入按空间+请求 ID 串行并核对语义 payload，同内容重放返回原回执，不同内容拒绝。学习领域按空间串行，时间领域按空间串行，避免跨对象的锁顺序死锁；时间唯一索引再做兜底。
 
-## 可执行契约（src/lib/types.ts）
+## 可执行契约
 
-`rpcContracts` 是客户端函数名、参数、返回 JSON 结构的唯一可执行来源；Member、Question、TodayItem、Today、Schedule 等 TypeScript 类型均从 schema 推导，不在页面重复定义。`rpc(name,args)` 按函数名推导结果，并在传输边界校验 JSON；页面不得通过 `rpc<T>` 自行断言结果。额外数据库列不传播到业务对象。
+`rpc(name,args)` 按函数名推导参数与返回类型，传输边界解码未知 JSON；禁止 `rpc<T>` 自行指定结果或绕过 SDK 入口。允许数据库额外列但不传播。历史幂等回执没有新增摘要字段时，以空摘要/非试答默认解码，随后读操作取得现状。
 
-本文只解释接口语义；字段和类型以可执行契约为准。`npm run test:contract` 在临时 PostgreSQL 中应用真实迁移，逐一调用全部客户端 RPC，验证参数与返回契约。编译负例与依赖门禁同时防止回到任意字符串/任意返回类型的调用方式。
+`npm run test:contract` 在临时 PostgreSQL 中调用全部 14 个客户端 RPC，检查真实参数与返回。正式接口新增参数均显式纳入 payload；false/未提供的新评价标记保持旧请求语义，兼容既有回执。
 
-## 公共 RPC
+## 客户端 RPC（语义）
 
-参数均 p_ 前缀，UUID 参数未标类型时为 uuid。返回 jsonb，日期用 ISO 字符串。
+日期以 ISO 字符串传递，UUID 为字符串；未列出的精确类型参见可执行契约。
 
-- `space_open(p_key text)`：自动取得匿名 Auth 会话后调用，授予当前会话空间访问，返回 `{id,title,members:Member[]}`。
-- `space_context(p_space)`：已有授权会话恢复空间，返回同上。
-- `space_today(p_space,p_role,p_source)`：按上传来源返回候选题及当前答题角色状态。未练题 version=0,pending=false,can_start=true；已学题遵循到期/今日完成/稍后再练。默认题单筛 pending/今日完成，选题器用 can_start。reason=`new|due|overdue|again|unlearned|completed`。
-- `space_submit(p_space,p_role,p_question,p_rating text,p_seen_date date,p_expected_version int,p_question_version int,p_request_id)`：rating=`mastered|unmastered`，返回 `{record_id,due_date,version}`。首次答未练题允许 version=0；提交成功才创建进度。已完成后须先标记稍后再练才能再次评价。顺序重试及同一请求同内容并发均返回原回执，只产生一次评价；不同请求同时评价已完成题时，后到者可被 `ALREADY_COMPLETED` 拒绝。改动内容的同请求被 `REQUEST_MISMATCH` 拒绝。
-- `space_again(p_space,p_role,p_question,p_waiting boolean,p_seen_date date,p_expected_version int,p_request_id)`：当日稍后再练/取消，返回 `{version}`。标记当天有效、不改排期；标记前必须完成过一次答题，取消不要求记录仍有效。
-- `space_undo(p_space,p_role,p_record_id,p_expected_version int,p_request_id)`：核对同空间同角色当天最近有效题目记录，不要求识别持机人，返回 `{due_date,version}`。不覆盖后来独立的稍后再练变更。
-- `space_library(p_space,p_source default null)`：返回 Question[]。null 为整个空间题库；传角色 ID 则只取该角色上传的题。
-- `space_save_question(p_space,p_uploader,p_id,p_title text,p_answer text,p_source text,p_expected_version int,p_request_id)`：返回 Question。新建/编辑并记录当前上传角色，不自动学习。版本检查、请求重试。
-- `space_mark_learned(p_space,p_role,p_question_ids uuid[],p_request_id)`：显式标记该角色学过；空答案拒绝，重复不重置阶段，返回 `{count}`。
-- `space_confirm_import(p_space,p_uploader,p_batch_id,p_items jsonb,p_learners uuid[])`：原子导入与首学，返回 `{count,learned_count}`。每项 `{id,title,answer_markdown,source,action:'create'|'reuse'|'update',expected_version:number|null,allow_duplicate?:boolean}`。reuse 保留已有答案；update 显式覆盖、检查预览版本；create 同名题须显式 allow_duplicate=true 才保留为异题。缺答案可入库但跳过首学。p_learners=[] 仅入库、[role.id] 本人学了、两个角色 ID 两人学了。所有项加入当前上传角色关系。固定批次 UUID、固定内容、稳定题目 UUID 重试。
-- `space_schedules(p_space,p_start timestamptz,p_end timestamptz)`：按时间窗返回 Schedule[]。Schedule=`{id,title,starts_at,ends_at,participant_ids:string[],created_by,version}`。
-- `space_save_schedule(p_space,p_role,p_id,p_title text,p_start timestamptz,p_end timestamptz,p_participants uuid[],p_expected_version int,p_request_id)`：返回 Schedule。个人安排仅所选参与角色可改，共同安排两角色均可改。新建参与者须含当前角色；结束晚于开始；检查版本和幂等。
-- `space_delete_schedule(p_space,p_role,p_id,p_expected_version int,p_request_id)`：同权限和版本保护，返回 `{deleted:true}`。
+| RPC | 主要参数 / 作用 |
+| --- | --- |
+| `space_open` | `p_key`：匿名登录后用私密密钥授权并返回空间及全成员，不限制恰好两人 |
+| `space_context` | `p_space`：恢复已授权空间及成员列表 |
+| `space_library` | `p_space,p_source=null`：空间题库，可按上传成员过滤；含标签和各成员学习状态摘要 |
+| `space_tags` | `p_space`：本空间现有标签；最后引用移除时清理标签，不保留幽灵筛选项 |
+| `space_save_question` | 原题目、上传角色、版本、请求参数，新增可选 `p_tags`：新题自动上传并加入；已有题只修改内容/目标标签。改名新撞题需显式处理，原有同名异题可正常编辑 |
+| `space_mark_learned` | `p_space,p_role,p_question_ids,p_request_id`：显式加入学习，空答案允许；返回新增关系数 `count`，不是选择题数 |
+| `space_confirm_import` | `p_space,p_uploader,p_batch_id,p_items,p_learners`：整批原子确认。上传者总加入，`p_learners` 追加其他成员；空数组不是仅入库开关 |
+| `space_today` | `p_space,p_role,p_source=null,p_tag=null,p_scope='learning'`：正式学习候选，或 `trial` 未加入候选；包含今日完成状态。`pending` 为普通待做，`can_start` 另包含当天再问资格，空答案不阻断 |
+| `space_submit` | 题卡上下文、评级、日期、题目/状态版本、请求 ID；`p_trial=false,p_again=false`。正式评价必须已经加入，试答必须尚未加入；试答回执 `due_date=null,is_trial=true`，不能偷偷创建正式进度 |
+| `space_again` | 角色、题目、日期、状态版本、请求 ID、`p_waiting` 与 `p_trial=false`：当前上下文设置/取消再问，设置要求当天已有有效评价 |
+| `space_undo` | 角色、评价 ID、预期状态版本、请求 ID：撤销今天该题最近有效评价；按记录自身的试答/正式类型处理，不把试答混入正式重算 |
+| `space_schedules` | `p_space,p_start,p_end`：查询重叠窗口，包括尚未结束的记录；窗口跨度不超过 400 天 |
+| `space_save_schedule` | `p_space,p_role,p_id,p_title,p_start,p_end,p_member,p_expected_version,p_request_id`：单成员时间记录，标题可空，结束可空；空间内任意角色可代记/调整；版本检查、同成员单条进行中保护 |
+| `space_delete_schedule` | `p_space,p_role,p_id,p_expected_version,p_request_id`：空间内任意角色可删，跨空间拒绝，硬删除及幂等回执 |
 
-客户端不直接写表。公共函数固定 search_path 并检查空间权限。成员表保留历史名称 members，但 user_id 改名 id，表示角色 ID，解除 Auth 用户绑定。旧 RPC 撤销客户端执行权限；旧历史不删除。
+导入项支持 `create/reuse/update`、稳定题目 ID、预览版本、可选标签列表和显式同名异题确认。复用不覆盖正文或标签；更新只作用于固定目标与预览版本，追加或读取题库不自动换目标/刷新版本。`count` 为导入项数，`learned_count` 为新增「成员+题目」关系数，可大于题数。
 
-## 持久化与备份
+## 排期与撤销
 
-业务表：`spaces`（空间+密钥 hash）、`members`（角色）、`question_uploads`（上传关系）、`questions`、`learning_progress`、`review_records`（保留旧列作为历史，新增 actor_session_id 仅作会话溯源，不依赖 Auth 外键）、`schedules`、`import_batches`（统一幂等回执）。
+- 上海自然日，间隔 1、2、4、7、15、30 天。当天第一条正式评价前的快照是固定起点（即使第一条后来撤销）；只取当天最后一条未撤销正式评价的结果，不采用失败优先。
+- 最后未掌握：从起点退一档，最低 1，次日巩固。最后掌握：起点在巩固则沿原档退出巩固；没有更早日期有效正式评价则第1档、次日；否则进一档，最高6档。低档允许正常排到明天，无至少两天例外。
+- 同日重评每天最多相对起点升降一档。撤销按剩余最后有效评价重算，全撤销恢复起点；后续独立设置/取消的再问不被旧快照覆盖。试答的评价、撤销和版本独立，不产生排期。
+- 记录完整评价前快照、题目/进度版本、业务日期与会话溯源。切角色重建工作区，未知写入保留冻结原请求，确认后才换题；离线写入与后台自动重试尚未加入。
 
-`space_sessions` 为会话→空间临时授权，依赖 auth.users；不备份旧匿名会话，恢复后通过原私密链接重新进入。业务数据不能依赖被排除的会话。备份包含业务表、迁移、格式版本、完整性校验，加密保留 7 份，不发布管理员 key。旧无上传信息的题不猜归属，在全题库中保留，显式保存/复用时补关系。
+## 时间模型、旧数据与备份
 
-## UI 子模块
+时间记录保存 `member_id` 单一归属、绝对起止、可空结束、版本和创建角色；创建角色是审计信息，不限制谁能编辑。部分唯一索引保证每成员最多一条结束为空的记录。结束早于开始拒绝，并发第二次开始返回 `ALREADY_RUNNING`，不覆盖或自动结束原行。时长由起止差计算，不另存。
 
-`QuestionLibrary.vue` props `{spaceId:string,role:Member,members:Member[]}`，emits `changed()`、`busy(boolean)`。
+旧个人时间记录保留原 ID/起止/标题/版本/审计时间；旧共同记录按参与成员拆分，原 ID 归第一位，拆分行用 `legacy_schedule_id` 关联原记录。旧题目、上传关系、评价、正式进度和回执不追溯重写；历史仅入库题不擅自推断为已学。
 
-`StudyCalendar.vue` props 同上，emits `busy(boolean)`。显式「新建日程」按钮与点空白时间、点事件、拖动/拉伸共用同一表单；待确认的保存/删除结果期间拒绝替换表单。
+备份范围以 `scripts/lib/backup.mjs` 的 `BUSINESS_TABLES` 为准：11 张业务表，含试答、标签和标签关系。`space_sessions` 不备份，恢复后用原链接重新授权。恢复仅允许隔离空目标。`npm run test:upgrade` 从有真实旧数据的五迁移版本升级，再逐字段核对并完整备份/恢复。
 
-录入/导入显示上传角色，答题卡显示答题角色。只保留功能文字。成熟库：markdown-it、Turndown+GFM，FullCalendar Standard Vue3/dayGrid/timeGrid/interaction，可使用免费的 luxon3 插件固定上海时区。不得引入收费接口、独立服务端应用或替换后端。
+## 客户端适配与后续阶段
 
-## 维护脚本
+本轮保留现有页面结构，完成多成员进入/选择/筛选、空答案题卡、试答后加入、标签编辑、追加导入与样例入口，以及拖选直接保存、刻度开始/结束、进行中恢复、开始端拉伸。全设备默认全体周视图。每日按成员分列、悬停加号、触控精细度和整体视觉交互属于下一轮前端调整，不冒充本轮已完成。
 
-- `npm.cmd run setup:space`：`admin_create_space` 建空间与两角色，输出私密链接；`--rotate` 轮换密钥并撤销旧会话；默认只允许本地，远程需 `--allow-remote`。旧 `setup:members` 已停用。
-- `npm.cmd run test:db` / `test:local` / `test:e2e` / `test:backup`：数据库、真实本地接口、浏览器双设备、加密备份与隔离恢复。
-- `npm.cmd run backup` / `restore`：加密导出与隔离空库恢复，详见 `ops/backup.md`。
-- `npm.cmd run deploy:pages`：校验 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY` 后构建并部署到 Cloudflare Pages；缺配置即非零退出。`public/_headers` 发布 `Referrer-Policy: no-referrer` 与仅允许本项目 Supabase 的 CSP。详见 `ops/deploy.md`。
+后续 Windows/Android Tauri 外壳仍待网页流程确认；授权输入与设备会话留在应用入口，不在业务模块散布平台判断。没有 iOS、收费 AI、离线同步或新独立后端。
+
+## 维护
+
+`setup:space` 可用 `SPACE_MEMBERS_JSON` 提供成员姓名数组；维护端 `admin_add_member` 可为已有空间添加成员。两者仅管理员执行。发布须先用匹配旧版本迁移链的工具备份，再同步升级数据库与客户端，旧时间参数 `p_participants` 不再有效，旧客户端不能绕过新约束。此轮验收不修改原有本地或云端空间。

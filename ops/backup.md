@@ -6,7 +6,7 @@
 
 | 内容 | 说明 |
 | --- | --- |
-| 业务表数据 | `spaces`、`members`、`questions`、`question_uploads`、`learning_progress`、`review_records`、`schedules`、`import_batches`（`docs/core-contract.md` 的业务表清单；`BACKUP_TABLES` 可覆盖） |
+| 业务表数据 | 以 `scripts/lib/backup.mjs` 的 `BUSINESS_TABLES` 为权威，当前 11 表，包含正式学习、试答状态、标签及关系、单成员时间记录（`BACKUP_TABLES` 可显式覆盖） |
 | identity 序列 | 每张表的 `*_seq` 当前值，随 `pg_dump --data-only` 的 `setval` 一起保存，恢复后再用清单值校准 |
 | 迁移全文 | `supabase/migrations/*.sql` 全部原文 + 每个文件的 SHA256 |
 | 完整性清单 | 格式版本、创建时间、源库信息、每张表的行数与 SHA256、数据 SQL 的 SHA256 |
@@ -88,10 +88,10 @@ node scripts/restore.mjs --file E:\DuoStudyBackups\duo-study-backup-20261204T033
 演练后按内容自查清单：
 
 1. 空间 hash 未变（原私密链接仍能进入；新设备同样用原链接授权）；
-2. 两个角色 ID、昵称、颜色都在（`roles/member IDs` 必须保留，否则历史记录会失去归属）；
-3. 题库题目正文/来源/上传关系；
-4. 每人独立进度、当天"稍后再练"标记；
-5. 共同日程参与人和时间；
+2. 所有成员 ID、昵称、颜色都在（`member IDs` 必须保留，否则历史记录会失去归属）；
+3. 题库正文/来源/上传关系与标签关系；
+4. 每人成员独立正式进度、试答历史/状态及当天再问标记；
+5. 单成员时间记录的归属、完整/进行中起止及历史拆分关联；
 6. `import_batches` 幂等回执（重试旧请求仍返回原结果）；
 7. `space_sessions` 为空（会话不恢复，属于预期）。
 

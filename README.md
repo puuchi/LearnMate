@@ -1,79 +1,78 @@
-# 双人学习
+# 双人学习 / LearnMate
 
-多人学习空间，目前实现供两个角色使用。[产品规则与实施计划](双人学习-首版设计与实施计划.md)记录目标行为和待定问题；现有技术实现见[项目架构](双人学习-项目架构.md)与[接口合约](docs/core-contract.md)。下列功能描述当前版本。
+共享空间的学习工具。当前业务规则、接口和必要页面调用已实现多成员、正式学习/试答分离、最后有效评价排期、标签/追加导入及单成员时间记录。成员分列、悬停加号、触控与视觉布局是下一轮前端调整；Windows/Android 安装包在网页流程确认后实施。
 
-## 当前功能
+产品依据见[当前产品规则](双人学习-首版设计与实施计划.md)，已交付接口见[接口合约](docs/core-contract.md)，实现与验收清单见[产品交付记录](docs/product-delivery.md)。不要把历史文档中的固定两人、失败优先或共同日程当作当前规则。
 
-- **打开即用**：两人共用一条私密链接，首页直接选「小玲」或「小陈」。不注册、不输密码、没有退出登录；每台设备各自记住本机角色，换人不影响另一台设备正在答的题。
-- **上传归属**：新增或粘贴导入时显示当前上传角色；同一道题可被两人分别上传复用，不复制正文、不静默覆盖答案。
-- **统一题单**：默认自己上传来源的已学到期/逾期题；可切到搭档来源手选或勾选多道随机抽题，答题角色不变。仅入库未学题不计入今日待做。
-- **同一题卡**：看答案后选「掌握 / 未掌握」，结果只记当前答题角色；「稍后再练」当天有效、不改排期；可撤销当天最近一次评价。
-- **语雀导入**：粘贴 HTML 或纯文本，预览可改字段、合并、拆分；同名题明确选择复用/更新/异题；固定批次重试不会重复造题。
-- **学习日程**：FullCalendar 免费版日/周/月视图，上海时区；可按角色筛选，表单、拖动、拉伸都走版本检查，共同安排两人均可改期。
-- **服务端权威**：权限、资格、上海日期、排期、幂等和事务都在 PostgreSQL 函数内；前端只负责显示和本轮抽题顺序。没有模拟数据、模拟保存或离线写入。
+## 当前能力
 
-## 运行
+- **私密入口**：自动匿名会话换取空间授权，不注册、不输入密码；设备记住所选成员，不识别实际持机人。成员列表可变，第三位能进入、选择、正常读写。
+- **学习清单**：上传归属、学习关系分别保存。新增/导入默认让上传者当天加入，标题必填、答案选填；他人题可主动加入，编辑正文不改变关系，重复加入不重置进度。
+- **试答**：未加入题可以试答，但不会建立长期进度或到期日。试答后同日加入仍是当天新待复习题，不追溯试答。
+- **统一复习**：个人清单汇总全部已加入题，按标签或上传人筛选；手选、随机、再问共用题卡。当天最后一次有效正式评价从当天起点重算，撤销恢复剩余最后结果。再问当日有效，不混入普通随机候选。
+- **笔记导入**：HTML/Markdown/纯文本，连续追加保留前一次人工修改和条目 ID；去双链标记但保留文字，代码示例不清理。含糊片段需手工确认题名。标签提取、建议和删改，批次与版本防重复/覆盖；有可选样例入口，不依赖收费 AI。
+- **时间记录**：默认全体周视图，单成员归属、标题和结束可空。拖选完整范围直接保存，点刻度开始/结束同一条记录，刷新可继续结束；可代记、改起止、拖动/拉伸、删除并显示实际时长。每成员最多一条进行中由服务端唯一约束/事务保证。
+- **可靠写入**：空间隔离、服务端上海日期、版本、事务和幂等回执；结果未知保留冻结请求，确认后才换题。没有模拟保存、离线写入或自动后台补传。
 
-要求：Node.js 22.12+、npm、Docker Desktop（本地 Supabase 与数据库测试需要，Linux 容器）。Windows PowerShell 用 `npm.cmd` / `npx.cmd`。
+## 本地运行
+
+开发要求 Node.js 22.12+、npm、Docker Desktop（Linux 容器）。最终用户使用安装包时不需这些工具，当前尚未打包。
 
 ```powershell
 npm.cmd ci
-npx.cmd supabase start          # 首次会下载镜像，可能需要几分钟
+npx.cmd supabase start
 npx.cmd supabase db push --local --yes
+# 设置 SUPABASE_URL 和维护环境 SUPABASE_SERVICE_ROLE_KEY 后初始化空间
 npm.cmd run setup:space -- --json
+# 使用公开值设置 VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY 后启动前端
 npm.cmd run dev
 ```
 
-`setup:space` 会在终端输出私密链接（形如 `http://127.0.0.1:5173/#space=…`），只保存到本地妥善位置，不提交、不粘进代码。链接就是访问凭据。
+`setup:space` 输出私密链接，形如 `http://127.0.0.1:5173/#space=…`。它就是访问凭据，只私下保存，不提交、不放进前端构建。`SPACE_MEMBERS_JSON` 可提供姓名数组，例如 `["甲","乙","丙"]`；已有空间添加成员由维护端 `admin_add_member` 执行。修改成员列表后重新打开/刷新入口取得新上下文。
 
-本地默认只启用匿名登录，邮箱登录入口关闭。前端用进程环境变量 `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`（`npx.cmd supabase status` 里的公开值）连接后端；不要使用 service_role 或 secret key。没有后端配置时页面只提示设置方法。
+前端仅使用公开 URL/key，**不能使用 service_role/secret key**；没有配置时只提示设置方法。本地默认开启匿名认证、关闭邮箱入口。运行中的既有库升级前先备份，不能对已有数据执行测试用的 db reset。
 
 ## 检查
 
 ```powershell
-npm.cmd test          # 前端单元测试：队列、日期、Markdown、题卡、题库/解析、日历、备份
-npm.cmd run build     # TypeScript 检查 + 生产构建（题库、日历按模块懒加载）
-npm.cmd run test:db   # 临时真实 PostgreSQL：迁移、权限、角色/上传、再练/撤销、导入、日程、并发
-npm.cmd run test:contract # 隔离 PostgreSQL 实际调用全部客户端 RPC，校验参数与返回 JSON
-npm.cmd run verify    # AST 架构门禁 + 单测 + 类型检查和构建（不需要 Docker）
-npm.cmd run test:e2e  # 未配置后端时跑无后端冒烟；配置 E2E_BACKEND_URL 后跑真实双设备流程
-npm.cmd run test:local # 本地真实匿名会话 + Data API 接口验收
-npm.cmd run test:backup # 加密备份/恢复单测与隔离演练
+npm.cmd run verify       # AST 边界门禁 + 单测 + TypeScript/生产构建，无需 Docker
+npm.cmd run test:db      # 临时 PostgreSQL：权限、学习/试答、排期撤销、标签、时间、真实并发
+npm.cmd run test:contract # 临时 PostgreSQL：全部 14 个客户端 RPC 参数/返回契约
+npm.cmd run test:upgrade # 五迁移旧版本有数据升级 + 全字段核对 + 全部业务表备份恢复
+npm.cmd run test:backup  # 真实加密导出与隔离恢复演练
+npm.cmd run test:e2e     # 无后端变量时为未配置冒烟；配置后执行三成员真实产品流程
 ```
 
-Windows 浏览器测试使用已安装的 Microsoft Edge；其他系统先 `npx playwright install chromium`。
-
-真实双设备验收（需要本地 Supabase）：
+本地真实接口及浏览器验收（只连接本地，创建自己的临时空间并清理明确登记的匿名用户）：
 
 ```powershell
 $s = (npx.cmd supabase status -o json 2>$null | ConvertFrom-Json)
+$env:SUPABASE_URL = $s.API_URL
 $env:E2E_BACKEND_URL = $s.API_URL
 $env:SUPABASE_ANON_KEY = $s.ANON_KEY
 $env:SUPABASE_SERVICE_ROLE_KEY = $s.SERVICE_ROLE_KEY
-$env:SUPABASE_URL = $s.API_URL
 npm.cmd run test:local
 npm.cmd run test:e2e
 ```
 
-两类浏览器测试都只创建**自己的**临时空间并清理该空间和本次匿名会话，不触碰正式空间。维护密钥只在 Node 测试进程使用。
+Windows 浏览器测试使用已安装 Microsoft Edge，其他平台先 `npx playwright install chromium`。CI 分构建/单测、数据库/升级恢复、浏览器冒烟；本轮三成员真实浏览器流程另在专用本地 Supabase 验证，不触碰原空间。实测结果见[验证记录](docs/verification.md)。
 
-## 目录
+## 目录与权威来源
 
-- `src/App.vue`：匿名会话、私密链接授权、本机角色选择。
-- `src/Workspace.vue`：导航、角色切换锁、模块间变化通知；题库与日历按需加载。
-- `src/features/review/`：独立复习工作区、题单、队列、题卡、再练和撤销。
-- `src/features/questions/`：题库、上传归属、笔记解析、独立导入草稿与批量确认。
-- `src/features/calendar/`：日程视图与表单。
-- `src/lib/`：可执行 RPC 契约、唯一 SDK 传输入口、公共写入状态、安全 Markdown。
-- `supabase/migrations/`：表、空间 RLS、事务 RPC（追加迁移，旧历史保留）。
-- `tests/`：单元测试、`database/current/` 数据库测试（含 `concurrency/`）、`e2e/` 浏览器验收。
-- `scripts/`、`ops/`：空间初始化、免费部署、加密备份与恢复。
+- `src/App.vue`：空间授权、匿名会话、本设备成员恢复。
+- `src/Workspace.vue`：导航、合成锁、模块变化通知；题库和日历按需加载。
+- `src/features/review/`：正式/试答题单、队列、题卡、再问和撤销。
+- `src/features/questions/`：题库与标签、笔记解析、独立导入草稿及样例校验。
+- `src/features/calendar/`：单成员时间记录的窗口、刻度调用、表单与拖动恢复。
+- `src/lib/`：唯一 SDK 入口、可执行 RPC schema/派生类型、写入生命周期、安全 Markdown。
+- `supabase/migrations/`：追加式结构、空间 RLS、服务端规则与事务。旧迁移保留保证初始化和恢复链。
+- `tests/database/current/`：现行 SQL 与并发场景；`tests/database/bootstrap.sql` 仅隔离测试用 Auth fixture。
+- `scripts/`、`ops/`：初始化、部署、加密备份恢复及验收。备份表清单以 `scripts/lib/backup.mjs` 的 `BUSINESS_TABLES` 为准。
 
-架构地图、状态所有权、决策记录、逐批结果及未实现产品任务见 [架构治理记录](docs/architecture-governance.md)。`npm.cmd run check:architecture -- --json` 输出当前源码依赖图；`.github/workflows/verify.yml` 为 CI 验证入口。
+[架构治理记录](docs/architecture-governance.md)包含依赖、状态所有权、决策与批次记录。`npm.cmd run check:architecture -- --json` 输出实际依赖图。
 
-## 免费部署与备份
+## 升级、部署与备份
 
-- 部署：Cloudflare Pages Free + Supabase Free，0 元，步骤见 [免费部署](ops/deploy.md)。`npm.cmd run deploy:pages` 在缺少凭据或公开配置时明确失败，不会假装上线。
-- 备份：AES-256-GCM + scrypt 加密导出，保留最近 7 份，隔离空库恢复核对，见 [备份与恢复](ops/backup.md)。未配置 `BACKUP_DIR` 和长期密码前，不会声称已启用每日异地备份。
+已有空间升级须先用匹配旧版本迁移链的工具备份，再同步发布新客户端和追加迁移。旧共同记录会保留全部历史信息并拆成单成员记录，旧题目/评价/正式进度/回执不重算；历史仅入库题不会擅自标为已学。旧 `p_participants` 时间写接口退役，新客户端使用 `p_member`，不支持新旧客户端长期混写。
 
-当前验证结果与外部待验收项见 [验证记录](docs/verification.md)。
+部署仍可选 Cloudflare Pages + Supabase 免费档，见[部署说明](ops/deploy.md)；是否实际免费、可达与暂停恢复需实测。加密备份和隔离恢复见[备份说明](ops/backup.md)。未配置凭据、异地目录与长期密码时，不宣称已上线或已启用每日异地备份。
