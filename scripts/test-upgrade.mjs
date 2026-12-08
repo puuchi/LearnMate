@@ -101,7 +101,7 @@ try {
   // 使用稳定 ID 便于逐表恢复核对；仅在本次隔离库内调整刚创建的维护端成员。
   sql(source, `update public.members set id='${C}' where space_id='${S}' and nickname='第三位';`)
   sql(source, asMember(`select tests.eq(jsonb_array_length(public.space_open('test-space-a-private-link-1234567890')->'members')::text,'3','第三成员空间可打开');
-    select public.space_save_question('${S}','${C}','${NEW}','新空答案题','','新来源',null,gen_random_uuid(),array['操作系统']);
+    select public.space_save_question('${S}','${C}','${NEW}','HashMap 为什么线程不安全？','','新来源',null,gen_random_uuid(),array['操作系统']);
     select public.space_submit('${S}','${A}','${NEW}','unmastered','2026-12-04',0,1,gen_random_uuid(),true);
     select tests.eq((select count(*)::text from public.learning_progress where learner_id='${A}' and question_id='${NEW}'),'0','试答不生成长期进度');
     select public.space_mark_learned('${S}','${A}',array['${NEW}']::uuid[],gen_random_uuid());
@@ -109,6 +109,9 @@ try {
     select tests.eq(tests.item('${S}','${A}',null,'${NEW}','completed_today'),'false','不追溯试答完成状态');
     select public.space_save_schedule('${S}','${A}',gen_random_uuid(),'','2026-12-04T14:00Z',null,'${C}',null,gen_random_uuid());`))
   checks++; console.log('[ok] 升级后第三成员、空答案、试答后加入与进行中记录')
+  sql(source, asMember(`select public.space_save_question('${S}','${C}','${NEW}','HashMap 为什么线程不安全？','','新来源',1,gen_random_uuid(),array['HashMap','操作系统']);
+    select tests.ok(exists(select 1 from public.question_tag_exclusions where question_id='${NEW}'),'人工排除有真实数据');
+    select tests.ok(exists(select 1 from public.question_tags where question_id='${NEW}' and origin='auto'),'自动标签有真实数据');`))
 
   const expected = Object.fromEntries(BUSINESS_TABLES.map(table => [table, rows(source, table)]))
   check('新状态不是空表占位', () => { for (const name of ['trial_states', 'tags', 'question_tags']) assert.ok(expected[name].length > 0) })

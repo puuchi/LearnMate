@@ -16,6 +16,8 @@
 
 ## 本地运行
 
+笔记主动发送已新增 Obsidian 插件和语雀浏览器扩展的实现，安装包随 `npm run build` 生成。来源追踪、重复更新、版本冲突与私有附件的使用及升级步骤见[笔记发送说明](docs/note-sending.md)。正在运行的既有库需先备份并应用新增迁移、部署附件函数后接入。
+
 开发要求 Node.js 22.12+、npm、Docker Desktop（Linux 容器）。最终用户使用安装包时不需这些工具，当前尚未打包。
 
 ```powershell
@@ -68,6 +70,8 @@ Windows 浏览器测试使用已安装 Microsoft Edge，其他平台先 `npx pla
 - `supabase/migrations/`：追加式结构、空间 RLS、服务端规则与事务。旧迁移保留保证初始化和恢复链。
 - `tests/database/current/`：现行 SQL 与并发场景；`tests/database/bootstrap.sql` 仅隔离测试用 Auth fixture。
 - `scripts/`、`ops/`：初始化、部署、加密备份恢复及验收。备份表清单以 `scripts/lib/backup.mjs` 的 `BUSINESS_TABLES` 为准。
+
+题目保存与笔记发送会按规则自动分配知识点标签，保留人工增删；词表与行为说明见[自动标签](docs/auto-tags.md)。
 
 [架构治理记录](docs/architecture-governance.md)包含依赖、状态所有权、决策与批次记录。`npm.cmd run check:architecture -- --json` 输出实际依赖图。
 

@@ -1,8 +1,31 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { mergeParsed, normalizeTitle, parseMarkdown, parsePaste, splitParsed } from '../src/features/questions/parser'
+import { htmlToMarkdown, mergeParsed, normalizeTitle, parseMarkdown, parsePaste, repairImportedTables, splitParsed } from '../src/features/questions/parser'
+import { renderMarkdown } from '../src/lib/markdown'
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')
+
+describe('语雀 Lake 表格', () => {
+  const table = '<table class="ne-table"><tbody><tr><td><div><ne-p><ne-text ne-bold="true">对比维度</ne-text><span ne-filler="block"><br></span></ne-p></div></td><td><ne-p><ne-text>数组</ne-text></ne-p></td><td><ne-text>链表</ne-text></td></tr><tr><td><ne-text>随机访问</ne-text></td><td><ne-text>O(1)</ne-text></td><td><ne-text>O(n)</ne-text></td></tr></tbody></table>'
+  it('TD 表头与 ne-p/ne-text 转成可显示的 Markdown 表格，不保留源码', () => {
+    const markdown = htmlToMarkdown(table)
+    expect(markdown).toContain('| **对比维度** | 数组 | 链表 |')
+    expect(markdown).toContain('| 随机访问 | O(1) | O(n) |')
+    expect(markdown).not.toMatch(/<table|<ne-|ne-filler/)
+    expect(renderMarkdown(markdown)).toContain('<table>')
+    expect(renderMarkdown(markdown)).not.toContain('&lt;table')
+  })
+  it('合并单元格保留对应列的值，并转义内容中的竖线', () => {
+    expect(htmlToMarkdown('<table><tr><td rowspan="2">类别</td><td>A|B</td></tr><tr><td>第二行</td></tr></table>')).toContain('| 类别 | 第二行 |')
+    expect(htmlToMarkdown('<table><tr><td>A|B</td></tr></table>')).toContain('A\\|B')
+  })
+  it('修复旧导入表格时，不改变代码围栏中的 HTML 示例', () => {
+    const code = '```html\n' + table + '\n```'
+    const repaired = repairImportedTables('正文\n\n' + table + '\n\n' + code)
+    expect(repaired).toContain(code)
+    expect(repaired.slice(0, repaired.indexOf('```html'))).not.toContain('<table')
+  })
+})
 
 describe('语雀粘贴解析', () => {
   it('HTML 标题与嵌套列表：标题切题，列表保留在答案里', () => {

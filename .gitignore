@@ -9,3 +9,9 @@ supabase/.branches/
 playwright-report/
 test-results/
 .worktrees/
+public/integrations/
+artifacts/connectors/
+artifacts/note-*-check.txt
+artifacts/note-settings-*.png
+artifacts/local-note-backup/
+artifacts/

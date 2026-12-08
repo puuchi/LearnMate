@@ -35,12 +35,70 @@ export function htmlToMarkdown(html: string): string {
   const service = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-', hr: '---' })
   service.use(gfm)
   service.remove(['script', 'style', 'noscript'])
+  service.addRule('yuqueFiller', {
+    filter: node => node.hasAttribute('ne-filler'),
+    replacement: () => '',
+  })
+  service.addRule('yuqueParagraph', {
+    filter: node => node.nodeName.toLowerCase() === 'ne-p',
+    replacement: content => `\n\n${content}\n\n`,
+  })
+  service.addRule('yuqueText', {
+    filter: node => node.nodeName.toLowerCase() === 'ne-text',
+    replacement: (content, node) => node.getAttribute('ne-bold') === 'true' && content.trim() ? `**${content}**` : content,
+  })
+  // Yuque uses TD cells (including its bold header), so GFM's TH-only rule keeps raw HTML.
+  // Convert every table explicitly. Expand spans into cells instead of dropping merged content.
+  service.addRule('noteTable', {
+    filter: 'table',
+    replacement: (_content, node) => {
+      const grid: string[][] = []
+      const rows = Array.from((node as HTMLTableElement).rows)
+      for (const [rowIndex, row] of rows.entries()) {
+        const line = grid[rowIndex] ?? (grid[rowIndex] = [])
+        let column = 0
+        for (const cell of Array.from(row.cells)) {
+          while (line[column] !== undefined) column++
+          const value = service.turndown(cell.innerHTML).trim().replace(/\s*\n+\s*/g, ' ').replace(/\\\|/g, '|').replace(/\|/g, '\\|')
+          const rowSpan = Math.min(Math.max(Number(cell.getAttribute('rowspan')) || 1, 1), 100)
+          const colSpan = Math.min(Math.max(Number(cell.getAttribute('colspan')) || 1, 1), 100)
+          for (let r = 0; r < rowSpan; r++) {
+            const target = grid[rowIndex + r] ?? (grid[rowIndex + r] = [])
+            for (let c = 0; c < colSpan; c++) target[column + c] = value
+          }
+          column += colSpan
+        }
+      }
+      const width = Math.max(0, ...grid.map(row => row.length))
+      if (!width) return ''
+      const markdownRow = (row: string[]) => `| ${Array.from({ length: width }, (_unused, column) => row[column] ?? '').join(' | ')} |`
+      return `\n\n${[markdownRow(grid[0]!), markdownRow(Array(width).fill('---') as string[]), ...grid.slice(1).map(markdownRow)].join('\n')}\n\n`
+    },
+  })
   return service
     .turndown(html)
     .replace(/^([ \t]*)([-*+])[ \t]{2,}/gm, '$1$2 ')
     .replace(/^([ \t]*)(\d+\.)[ \t]{2,}/gm, '$1$2 ')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+/** Repair only imported HTML table blocks, preserving fenced HTML/code examples verbatim. */
+export function repairImportedTables(markdown: string): string {
+  const lines = markdown.split('\n'), output: string[] = [], prose: string[] = []
+  let fence: string | null = null
+  const flush = () => {
+    output.push(prose.join('\n').replace(/^[ \t]{0,3}<table\b[^]*?<\/table>/gim, html => htmlToMarkdown(html)))
+    prose.length = 0
+  }
+  for (const line of lines) {
+    const marker = /^[ \t]{0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    if (fence) { output.push(line); if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null }
+    else if (marker) { if (prose.length) flush(); fence = marker; output.push(line) }
+    else prose.push(line)
+  }
+  if (prose.length) flush()
+  return output.join('\n')
 }
 
 /** 题名规范化：全角转半角、去空白、去外层编号与尾标点，用于重复提示。 */

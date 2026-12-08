@@ -1,0 +1,9 @@
+{
+  "id": "learnmate-send",
+  "name": "LearnMate 发送面试题",
+  "version": "0.1.1",
+  "minAppVersion": "1.5.0",
+  "description": "将当前面试题或所选笔记发送到学习空间，保留来源并处理重复更新。",
+  "author": "LearnMate",
+  "isDesktopOnly": false
+}

@@ -18,6 +18,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { collectNoteAssets, extractNoteAssets, verifyNoteAssets } from './note-assets-backup.mjs';
 
 export const FORMAT_NAME = 'duo-study-backup';
 export const FORMAT_VERSION = 1;
@@ -43,6 +44,12 @@ export const BUSINESS_TABLES = Object.freeze([
   'trial_states',
   'tags',
   'question_tags',
+  'question_tag_exclusions',
+  'question_orders',
+  'schedule_delete_undos',
+  'note_sources',
+  'note_conflicts',
+  'note_connections',
 ]);
 
 // 永不进入备份的表（会话授权 / Supabase 托管 schema）。
@@ -277,6 +284,7 @@ export function verifyBundle(bundle) {
   const tables = Array.isArray(bundle.tables) ? bundle.tables : [];
   const migrations = Array.isArray(bundle.migrations) ? bundle.migrations : [];
   const dataSql = typeof bundle.data?.sql === 'string' ? bundle.data.sql : '';
+  errors.push(...verifyNoteAssets(dataSql, bundle.noteAssets));
   if (dataSql === '') errors.push('缺少数据 SQL');
   if (typeof bundle.data?.sha256 !== 'string') {
     errors.push('缺少数据 SHA256');
@@ -751,6 +759,7 @@ export async function createBackup(config, deps = {}) {
   }
   const analysis = analyzeDataSql(dataSql);
   const migrations = collectMigrations(migrationsDir);
+  const noteAssets = await collectNoteAssets(dataSql, config.env ?? process.env, deps.fetch ?? fetch);
 
   const bundle = {
     format: FORMAT_NAME,
@@ -783,6 +792,7 @@ export async function createBackup(config, deps = {}) {
       sql: dataSql,
     },
     excludedTables: [...EXCLUDED_TABLES],
+    noteAssets,
     integrity: {
       algorithm: 'sha256',
       encryption: 'aes-256-gcm',
@@ -1011,7 +1021,8 @@ export async function restoreBackup(config, deps = {}) {
   }
 
   // 4. 恢复业务数据（一次事务）。
-  const dataResult = await runners.pgApply(bundle.data.sql);
+  // Restore recorded assignments exactly; question inserts must not derive extra tags.
+  const dataResult = await runners.pgApply("select set_config('app.restoring_backup','on',false);\n" + bundle.data.sql);
   if (dataResult.code !== 0) {
     throw new BackupError('DATA_RESTORE_FAILED', `恢复数据失败：${firstLine(dataResult.stderr)}`);
   }
@@ -1045,8 +1056,10 @@ export async function restoreBackup(config, deps = {}) {
     );
   }
 
+  const noteAssetsDir = extractNoteAssets(bundle.noteAssets, `${file}-assets`);
   return {
     file,
+    noteAssetsDir,
     createdAt: bundle.createdAt,
     source: bundle.source,
     target: { kind: target.kind, label: target.label },

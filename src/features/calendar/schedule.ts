@@ -123,7 +123,7 @@ export function eventLabel(schedule: Schedule, members: RoleLike[]): string {
 
 function toInput(iso: string): string {
   const value = DateTime.fromISO(iso, { zone: TIME_ZONE }).setZone(TIME_ZONE)
-  return value.isValid ? value.toFormat("yyyy-LL-dd'T'HH:mm") : ''
+  return value.isValid ? value.toFormat(value.second || value.millisecond ? "yyyy-LL-dd'T'HH:mm:ss.SSS" : "yyyy-LL-dd'T'HH:mm") : ''
 }
 
 function dateInput(date: Date): string {
@@ -180,8 +180,8 @@ export function toPayload(spaceId: string, roleId: string, form: ScheduleForm, r
     p_role: roleId,
     p_id: form.id ?? requestId,
     p_title: form.title.trim(),
-    p_start: start.toISO({ suppressMilliseconds: true, includeOffset: true }) ?? '',
-    p_end: end ? end.toISO({ suppressMilliseconds: true, includeOffset: true }) ?? null : null,
+    p_start: start.toISO({ suppressMilliseconds: start.millisecond === 0, includeOffset: true }) ?? '',
+    p_end: end ? end.toISO({ suppressMilliseconds: end.millisecond === 0, includeOffset: true }) ?? null : null,
     p_member: form.member_id,
     p_expected_version: form.version,
     p_request_id: requestId,

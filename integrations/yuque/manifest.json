@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "LearnMate 发送语雀面试题",
+  "version": "0.1.2",
+  "description": "从语雀阅读页发送当前题、整篇或勾选的题目到学习空间。",
+  "permissions": ["storage"],
+  "host_permissions": ["https://www.yuque.com/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "options_page": "options.html",
+  "action": { "default_title": "连接学习系统", "default_popup": "options.html" },
+  "content_scripts": [{ "matches": ["https://www.yuque.com/*"], "js": ["content.js"], "run_at": "document_idle" }]
+}
