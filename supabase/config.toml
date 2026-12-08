@@ -35,7 +35,7 @@ double_confirm_changes = true
 enable_confirmations = false
 
 [storage]
-enabled = false
+enabled = true
 
 [realtime]
 enabled = false
@@ -44,4 +44,7 @@ enabled = false
 enabled = false
 
 [edge_runtime]
-enabled = false
+enabled = true
+
+[functions.note-assets]
+verify_jwt = false

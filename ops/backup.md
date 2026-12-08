@@ -4,6 +4,8 @@
 
 ## 备份内容
 
+笔记主动发送的连接、来源和冲突记录随业务表备份。答案图片按正文引用收集进同一个加密包；有图片时须配置 `BACKUP_STORAGE_URL` 和 `BACKUP_STORAGE_SERVICE_KEY`，缺少配置或图片读取失败会让本次备份失败。恢复后的图片目录与回传方法见[笔记发送说明](../docs/note-sending.md#备份恢复)。
+
 | 内容 | 说明 |
 | --- | --- |
 | 业务表数据 | 以 `scripts/lib/backup.mjs` 的 `BUSINESS_TABLES` 为权威，当前 11 表，包含正式学习、试答状态、标签及关系、单成员时间记录（`BACKUP_TABLES` 可显式覆盖） |

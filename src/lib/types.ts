@@ -45,7 +45,7 @@ const space = object({ id: text, title: text, members: array(member) })
 const learningState = object({ role_id: text, stage: integer, reinforcement: boolean, due_date: text, version: integer })
 const question = object({ id: text, space_id: text, title: text, answer_markdown: text,
   source: nullable(text), version: integer, uploaded_by: array(text),
-  tags: defaulted(array(text), []), learning_states: defaulted(array(learningState), []) })
+  tags: defaulted(array(text), []), tag_details: optional(array(object({ name: text, origin: oneOf(['manual','auto']), reason: text, score: integer }))), learning_states: defaulted(array(learningState), []) })
 const todayItem = object({ question_id: text, title: text, answer_markdown: text, source: nullable(text),
   question_version: integer, version: integer, first_learned_on: nullable(text), due_date: nullable(text),
   stage: integer, reinforcement: boolean, practice_again_on: nullable(text), learned: boolean,
@@ -65,12 +65,19 @@ const writeArgs = { ...roleArgs, p_request_id: text }
 const versionArgs = { ...writeArgs, p_expected_version: integer }
 
 export const rpcContracts = {
+  space_create_note_connection: { args: object({ p_space: text, p_member: text, p_kind: oneOf(['obsidian', 'yuque']), p_label: text, p_token: text, p_request_id: text }), result: object({ id: text }) },
+  space_note_connections: { args: object({ p_space: text }), result: array(object({ id: text, member_id: text, kind: oneOf(['obsidian', 'yuque']), label: text, revoked: boolean })) },
+  space_revoke_note_connection: { args: object({ p_space: text, p_connection: text }), result: object({ revoked: boolean }) },
+  space_note_conflicts: { args: object({ p_space: text }), result: array(object({ id: text, question_id: text, question_version: integer, title: text, answer: text, incoming_title: text, incoming_answer: text, source_url: text, duplicate: boolean, member_id: text, kind: oneOf(['obsidian', 'yuque']) })) },
+  space_resolve_note_conflict: { args: object({ p_space: text, p_conflict: text, p_choice: oneOf(['source', 'system', 'separate']), p_expected_version: integer, p_request_id: text }), result: object({ resolved: boolean }) },
   space_open: { args: object({ p_key: text }), result: space },
   space_context: { args: object({ p_space: text }), result: space },
   space_today: { args: object({ ...roleArgs, p_source: optional(nullable(text)), p_tag: optional(nullable(text)), p_scope: optional(oneOf(['learning', 'trial'])) }), result: today },
   space_submit: { args: object({ ...versionArgs, p_question: text, p_rating: rating, p_seen_date: text, p_question_version: integer, p_trial: optional(boolean), p_again: optional(boolean) }), result: reviewReceipt },
   space_again: { args: object({ ...versionArgs, p_question: text, p_waiting: boolean, p_seen_date: text, p_trial: optional(boolean) }), result: object({ version: integer }) },
   space_undo: { args: object({ ...versionArgs, p_record_id: text }), result: object({ due_date: nullable(text), version: integer }) },
+  space_question_order: { args: object({ ...roleArgs, p_kind: oneOf(['library', 'review']) }), result: object({ ids: array(text), version: integer }) },
+  space_save_question_order: { args: object({ ...roleArgs, p_kind: oneOf(['library', 'review']), p_ids: array(text), p_version: integer }), result: object({ ids: array(text), version: integer }) },
   space_library: { args: object({ p_space: text, p_source: nullable(text) }), result: array(question) },
   space_tags: { args: object({ p_space: text }), result: array(text) },
   space_save_question: { args: object({ p_space: text, p_uploader: text, p_id: text, p_title: text,
@@ -81,6 +88,7 @@ export const rpcContracts = {
   space_schedules: { args: object({ p_space: text, p_start: text, p_end: text }), result: array(schedule) },
   space_save_schedule: { args: object({ ...writeArgs, p_id: text, p_title: text, p_start: text, p_end: nullable(text),
     p_member: text, p_expected_version: nullable(integer) }), result: schedule },
+  space_restore_deleted_schedule: { args: object({ ...writeArgs, p_delete_request_id: text }), result: schedule },
   space_delete_schedule: { args: object({ ...versionArgs, p_id: text }), result: object({ deleted: scalar((v): v is true => v === true) }) },
 } as const
 

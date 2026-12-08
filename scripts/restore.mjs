@@ -49,6 +49,7 @@ function printReport(report) {
   }
   line(`  表行数核对：${report.tables.map((t) => `${t.name}=${t.restoredRows}`).join(', ')}`);
   line(`  序列：${report.sequences.map((s) => `${s.sequence}=${s.lastValue}`).join(', ') || '（无）'}`);
+  if (report.noteAssetsDir) line(`  答案图片已校验并提取：${report.noteAssetsDir}；使用 restore-note-assets.mjs 回传隔离 Storage。`);
   line('');
   line('后续动作（脚本不会替你做）：');
   line('  1. 用原私密链接重新进入空间，确认两个角色、题库、今日题单和日程；');

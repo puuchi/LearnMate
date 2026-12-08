@@ -44,6 +44,7 @@ export interface BundleMigration {
 }
 
 export interface BackupBundle {
+  noteAssets?: Array<{ path: string; mime: string; sha256: string; base64: string }>;
   format: string;
   formatVersion: number;
   createdAt: string;
@@ -139,6 +140,7 @@ export interface CreateBackupResult {
 }
 
 export interface RestoreReport {
+  noteAssetsDir?: string | null;
   file: string;
   createdAt: string;
   source: Record<string, unknown>;

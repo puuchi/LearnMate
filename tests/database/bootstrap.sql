@@ -20,6 +20,14 @@ $$;
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;
 
+-- Minimal private Storage metadata fixture. No filesystem/network or production bucket is used.
+create schema if not exists storage;
+create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text references storage.buckets(id),name text);
+alter table storage.objects enable row level security;
+grant usage on schema storage to authenticated;
+grant select on storage.objects to authenticated;
+
 -- ---- 最小 auth 仿真 ----------------------------------------------------------
 create schema if not exists auth;
 

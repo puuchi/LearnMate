@@ -3,9 +3,15 @@ import { decodeRpcResult, rpcContracts, type RpcArgs, type RpcName, type RpcResu
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim()
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
+export function noteConnectionConfig(token: string) {
+  if (!url || !key) throw new Error('后端未配置。')
+  return JSON.stringify({ url, anonKey: key, token })
+}
 
 export const supabase = url && key ? createClient(url, key, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+  // 本机多个后端使用同一主机名；SDK 默认键不区分端口，不能让它们串用会话。
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false,
+    storageKey: `sb-${encodeURIComponent(url.replace(/\/+$/, ''))}-auth-token` },
 }) : null
 
 export async function rpc<K extends RpcName>(name: K, args: RpcArgs<K>): Promise<RpcResult<K>> {
@@ -18,6 +24,7 @@ export async function rpc<K extends RpcName>(name: K, args: RpcArgs<K>): Promise
 
 export function errorMessage(error: unknown): string {
   const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error)
+  if (/NOT_COMPLETED/.test(message)) return '请先评价这道题，再设置复答。'
   if (/DATE_CHANGED/.test(message)) return '已跨过上海午夜，请刷新后重新评价。'
   if (/CONFLICT|VERSION/.test(message)) return '数据已被修改，请刷新后再操作。'
   if (/ALREADY_COMPLETED|NOT_ELIGIBLE|NOT_IN_QUEUE/.test(message)) return '这题已完成或不在待练范围，请刷新题单。'
